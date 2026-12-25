@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>筋トレノート</title>
+<meta name="description" content="トレーニングの記録・メニュー・成長グラフ">
+<meta name="theme-color" content="#1c1f24">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="筋トレノート">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main id="view"><noscript>このアプリを使うにはJavaScriptを有効にしてください。</noscript></main>
+<nav id="tabs" aria-label="メイン"></nav>
+<dialog id="picker" aria-label="種目を選ぶ"></dialog>
+<dialog id="guide" aria-label="種目のやり方"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<input id="importFile" type="file" accept=".json,application/json" hidden>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
