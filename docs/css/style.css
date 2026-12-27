@@ -281,3 +281,7 @@ body.resting { padding-bottom: calc(144px + env(safe-area-inset-bottom)); }
   .weight .set .step::before { content: attr(data-l); font-size: 13px; color: var(--sub); padding-left: 8px; flex: none; }
   .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.card > p + .btns { margin-top: 12px; }
+.ex .btns { gap: 6px; }
+.ex .btns .sub { flex: 1 1 auto; padding-inline: 6px; white-space: nowrap; }

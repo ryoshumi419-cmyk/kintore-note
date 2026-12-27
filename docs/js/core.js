@@ -3,7 +3,7 @@
 export const PARTS = ['胸', '背中', '脚', '肩', '腕', '腹', 'その他'];
 export const PART_SHORT = { 胸: '胸', 背中: '背', 脚: '脚', 肩: '肩', 腕: '腕', 腹: '腹', その他: '他' };
 export const KINDS = { weight: '重量 × 回数', body: '回数のみ(自重)', time: '時間(秒)' };
-export const STEPS = [1, 1.25, 2, 2.5, 5];
+export const STEPS = [0.5, 1, 1.25, 2, 2.5, 5, 10];
 export const RESTS = [0, 60, 90, 120, 180];
 
 let seq = 0;
@@ -91,6 +91,7 @@ export const goalOf = (kind) => (kind === 'time' ? 20 : 10);
 
 // 前回の結果から、今日の目標を一言で返す。plan は前回予定していたセット数。
 // 重くするよう勧めるのは、予定のセットを終え、いちばん重い重さで2セット以上できたときだけ。
+// 次の重さとの差が2割を超える軽い種目では、先に15回まで回数を増やす。
 export function advice(prev, kind, step, plan) {
   const goal = goalOf(kind), unit = kind === 'time' ? '秒' : '回', want = plan ?? 2;
   if (prev.length < want) return `前回は${prev.length}セットでした。${kind === 'weight' ? '同じ重さで' : '今日は'}${want}セットをめざしましょう。`;
@@ -98,7 +99,10 @@ export function advice(prev, kind, step, plan) {
   if (kind !== 'weight') return reached ? `前回より少しだけ、${unit}数を増やしてみましょう。` : `まずは全セット${goal}${unit}をめざしましょう。`;
   const top = Math.max(...prev.map((s) => s.w || 0));
   const enough = prev.filter((s) => (s.w || 0) === top).length >= Math.min(2, want);
-  if (reached && enough) return `前回は全セット${goal}回できました。今日は${fmt(top + step, 2)}kgに挑戦してみましょう。`;
+  if (reached && enough && step > top * 0.2 && !prev.every((s) => s.r >= 15)) {
+    return `前回は全セット${goal}回できました。次の重さは差が大きいので、先に全セット15回をめざしましょう。`;
+  }
+  if (reached && enough) return `前回は全セット${goal}回以上できました。今日は${fmt(top + step, 2)}kgに挑戦してみましょう。`;
   return reached ? `${fmt(top, 2)}kgで2セット以上できるようになったら、次の重さに進みましょう。`
     : `前回と同じ重さで、全セット${goal}回をめざしましょう。`;
 }
@@ -120,6 +124,13 @@ export function recommend(menus, workouts, partOf, today) {
   });
   list.sort((a, b) => (a.readyOn ?? '').localeCompare(b.readyOn ?? '') || a.last - b.last);
   return list[0] ?? null;
+}
+
+// バックアップを勧めるか: 一度も保存せず3回記録したとき、または保存から30日たち新しい記録があるとき
+export function needBackup({ workouts, lastBackup, backupLater }, today) {
+  if (backupLater && backupLater > today) return false;
+  if (!lastBackup) return workouts.length >= 3;
+  return lastBackup <= addDays(today, -30) && workouts.some((w) => w.date >= lastBackup);
 }
 
 export const METRICS = {
@@ -199,18 +210,18 @@ const SEED = {
 
 // 版2で追加した種目。以前の保存データにも normalize で加える
 const ADDED = [['x26', '自重スクワット', '脚'], ['x27', 'ヒップリフト', '脚'], ['x28', 'ひざつき腕立て伏せ', '胸']]
-  .map(([id, name, part]) => ({ id, name, part, kind: 'body', hidden: false, note: '' }));
+  .map(([id, name, part]) => ({ id, name, part, kind: 'body', hidden: false, note: '', step: null }));
 
 export function initialData() {
   const exercises = [];
   for (const [part, names] of Object.entries(SEED)) {
     for (const n of names) {
       const [name, kind = 'weight'] = n.split(':');
-      exercises.push({ id: 'x' + exercises.length, name, part, kind, hidden: false, note: '' });
+      exercises.push({ id: 'x' + exercises.length, name, part, kind, hidden: false, note: '', step: null });
     }
   }
   exercises.push(...ADDED.map((a) => ({ ...a })));
-  return { app: 'kintore', version: 3, exercises, welcomed: false, menus: [], workouts: [], active: null, step: 2.5, rest: 90, sound: true, lastBackup: null };
+  return { app: 'kintore', version: 3, exercises, welcomed: false, menus: [], workouts: [], active: null, step: 2.5, dbStep: 1, rest: 90, sound: true, lastBackup: null, backupLater: null };
 }
 
 const str = (v, max = 60) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -229,6 +240,7 @@ export function normalize(raw) {
       kind: Object.hasOwn(KINDS, e.kind) ? e.kind : 'weight',
       hidden: e.hidden === true,
       note: str(e.note, 1000),
+      step: STEPS.includes(e.step) ? e.step : null,
     }));
   if (!(raw.version >= 2)) {
     exercises.push(...ADDED.filter((a) => !exercises.some((e) => e.id === a.id || e.name === a.name)).map((a) => ({ ...a })));
@@ -257,8 +269,10 @@ export function normalize(raw) {
     active: raw.active && isYmd(raw.active.date)
       ? { ...workout(raw.active), editId: str(raw.active.editId) || null, restUntil: Number(raw.active.restUntil) || 0 } : null,
     step: STEPS.includes(raw.step) ? raw.step : 2.5,
+    dbStep: STEPS.includes(raw.dbStep) ? raw.dbStep : 1,
     rest: RESTS.includes(raw.rest) ? raw.rest : 90,
     sound: raw.sound !== false,
     lastBackup: isYmd(raw.lastBackup) ? raw.lastBackup : null,
+    backupLater: isYmd(raw.backupLater) ? raw.backupLater : null,
   };
 }

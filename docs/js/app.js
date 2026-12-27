@@ -1,12 +1,12 @@
 // 画面の描画と操作
 import {
   PARTS, PART_SHORT, KINDS, STEPS, METRICS, newId, ymd, parseYmd, addDays, addMonths, weekStart, isYmd,
-  num, fmt, validSet, setScore, setText, byDate, previousEntry, bestScore, goalOf, advice, recommend, RESTS,
+  num, fmt, validSet, setScore, setText, byDate, previousEntry, bestScore, goalOf, advice, recommend, needBackup, RESTS,
   exerciseSeries, workoutTotals, buckets, normalize,
 } from './core.js';
 import { store, load, save, onExternalChange } from './store.js';
 import { drawChart } from './chart.js';
-import { BASICS, GUIDE, TEMPLATES, HOWTO, FAQ, WORDS, GEAR, gearOf, isEasy } from './guide.js';
+import { BASICS, GUIDE, TEMPLATES, HOWTO, FAQ, WORDS, GEAR, gearOf, isEasy, isSimilar } from './guide.js';
 import { figure, thumb } from './figures.js';
 import { initRest, startRest, addRest, stopRest } from './timer.js';
 
@@ -24,6 +24,9 @@ const ui = {
 const db = () => store.data;
 const ex = (id) => db().exercises.find((e) => e.id === id);
 const kindOf = (id) => ex(id)?.kind ?? 'weight';
+// 重さを増やす幅: 種目ごとの指定、なければ道具ごとの設定
+const autoStep = (id) => ([GEAR.dumbbell, GEAR.free].includes(gearOf(id)) ? db().dbStep : db().step);
+const stepOf = (id) => ex(id)?.step ?? autoStep(id);
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
 const dateText = (s, year = false) => {
   const d = parseYmd(s);
@@ -101,7 +104,6 @@ function homeView() {
   const week = Array.from({ length: 7 }, (_, i) => addDays(mon, i));
   const n = week.filter((d) => done.has(d)).length;
   const a = db().active, last = db().workouts.at(-1);
-  const old = db().workouts.length >= 10 && (!db().lastBackup || db().lastBackup < addDays(today, -30));
   const status = done.has(today) ? '今日はおつかれさまでした。ゆっくり休みましょう'
     : !db().workouts.length ? 'まずは週2日をめざしましょう'
       : done.has(addDays(today, -1)) ? '昨日もがんばりました。同じ部位は1〜2日休ませましょう'
@@ -133,8 +135,9 @@ function homeView() {
       <span><b>${esc(m.name || '名前なし')}</b><small>${m.items.map((i) => esc(ex(i.exId)?.name)).join('、') || '種目が未登録です'}</small></span>${icon('next')}</button></li>`).join('')}
       <li><a class="row" href="#templates"><span><b>おすすめメニューを見る</b><small>目的に合わせて追加できます</small></span>${icon('next')}</a></li>
       <li><button class="row" data-act="start"><span><b>メニューなしで開始</b><small>種目をその場で選びます</small></span>${icon('next')}</button></li></ul>`}
+    ${!a && needBackup(db(), today) ? `<section class="card"><h2>記録を守りましょう</h2><p>記録はこのスマホの中だけにあります。ファイルに保存しておくと、故障や機種変更のときに戻せます。</p>
+      <div class="btns wide"><button class="line" data-act="export">ファイルに保存</button><button class="text" data-act="backupLater">あとで</button></div></section>` : ''}
     ${last ? `<h2>前回のトレーニング</h2>${workoutCard(last)}` : ''}
-    ${old ? '<p class="note">記録はこの端末の中だけにあります。<a href="#settings">バックアップを保存</a>しておくと安心です。</p>' : ''}
   </div>`;
 }
 const thumbBox = (id) => `<span class="thumb">${thumb(id) || icon('home')}</span>`;
@@ -235,7 +238,7 @@ function workoutView() {
       const prev = previousEntry(db().workouts, e.exId, a.date, a.editId);
       const best = bestScore(db().workouts, e.exId, k, a.date, a.editId);
       const unit = k === 'time' ? '秒' : '回', gear = k === 'weight' ? gearOf(e.exId) : null;
-      const tip = prev ? advice(prev.sets, k, db().step, prev.plan) : gear?.first || (k === 'weight' ? '軽い重さから始めます。' : `まずは${goalOf(k)}${unit}が目安です。できる範囲で大丈夫です。`);
+      const tip = prev ? advice(prev.sets, k, stepOf(e.exId), prev.plan) : gear?.first || (k === 'weight' ? '軽い重さから始めます。' : `まずは${goalOf(k)}${unit}が目安です。できる範囲で大丈夫です。`);
       return `<section class="card ex"><header>${figBtn(e.exId)}<div><h3>${esc(x.name)}</h3>
         <small>${prev ? `前回 ${md(prev.workout.date)}: ${prev.sets.map((s) => `<span>${setText(s, k)}</span>`).join(' ')}` : 'はじめての種目です'}</small></div>
         ${iconBtn('delEntry', 'close', x.name + 'を外す', `data-e="${ei}"`)}</header>
@@ -246,7 +249,8 @@ function workoutView() {
           <button class="tick-btn" id="done-${ei}-${si}" data-act="done" data-e="${ei}" data-s="${si}" aria-pressed="${!!s.done}" aria-label="${si + 1}セット目を完了">${icon('check')}</button>
           ${s.done && best > 0 && setScore(s, k) > best + 1e-6 ? '<p class="pr">自己ベスト更新</p>' : ''}</div>`).join('')}</div>
         <div class="btns"><button class="sub" id="addSet-${ei}" data-act="addSet" data-e="${ei}">セットを追加</button>
-          ${e.sets.length > 1 ? `<button class="sub" id="delSet-${ei}" data-act="delSet" data-e="${ei}">セットを減らす</button>` : ''}</div></section>`;
+          ${e.sets.length > 1 ? `<button class="sub" id="delSet-${ei}" data-act="delSet" data-e="${ei}">セットを減らす</button>` : ''}
+          ${a.editId || e.sets.every((s) => s.done) ? '' : `<button class="sub" data-act="swap" data-e="${ei}">代わりの種目</button>`}</div></section>`;
     }).join('') || '<p class="empty">種目を追加して記録を始めましょう。</p>'}
     <button class="line" data-act="pickForWorkout">種目を追加</button>
     <label>メモ<textarea id="wMemo" data-w="memo" rows="2" maxlength="1000" placeholder="体調やフォームの気づきなど">${esc(a.memo)}</textarea></label>
@@ -265,7 +269,7 @@ function finish() {
   const w = {
     id: a.editId || a.id, date: a.date, at: a.at, name: a.name.trim(), memo: a.memo.trim(), menuId: a.menuId ?? '',
     // 予定していたセット数も残し、次回の案内に使う
-    entries: a.entries.map((e) => ({ exId: e.exId, plan: (a.editId && e.plan) || e.sets.length, sets: e.sets.filter(has).map(({ w, r }) => ({ w: kindOf(e.exId) === 'weight' ? w : null, r })) }))
+    entries: a.entries.map((e) => ({ exId: e.exId, plan: a.editId ? e.plan || e.sets.length : Math.max(e.plan || 0, e.sets.length), sets: e.sets.filter(has).map(({ w, r }) => ({ w: kindOf(e.exId) === 'weight' ? w : null, r })) }))
       .filter((e) => e.sets.length),
   };
   db().workouts = [...db().workouts.filter((x) => x.id !== w.id), w].sort(byDate);
@@ -423,8 +427,10 @@ function settingsView() {
     <p>記録はこの端末のブラウザ内だけに保存されています。機種変更やブラウザのデータ削除に備えて、ときどきファイルに保存してください。</p>
     <p class="note">最後のバックアップ: ${db().lastBackup ? dateText(db().lastBackup, true) : 'まだありません'}</p>
     <div class="btns wide"><button class="main" data-act="export">ファイルに保存</button><button class="line" data-act="import">ファイルから復元</button></div>
-    <h2>入力</h2>
-    <label>重量の + / − で変わる量<select id="stepSel">${options(STEPS.map((s) => [s, `${s}kg`]), db().step)}</select></label>
+    <h2>重さを増やす幅</h2>
+    <p>+ / − で変わる量と、次に勧める重さの増やし方です。種目ごとに変えるときは、下の種目を押します。</p>
+    <label>ダンベル(片手)<select id="dbStepSel">${options(STEPS.map((s) => [s, `${s}kg`]), db().dbStep)}</select></label>
+    <label>バーベル・マシン・自分で作った種目<select id="stepSel">${options(STEPS.map((s) => [s, `${s}kg`]), db().step)}</select></label>
     <h2>休憩タイマー</h2>
     <label>セットの間の休憩<select id="restSel">${options(RESTS.map((s) => [s, s ? `${Math.floor(s / 60)}分${s % 60 ? `${s % 60}秒` : ''}` : '使わない']), db().rest)}</select></label>
     <label>終わったときの音<select id="soundSel">${options([['on', '鳴らす'], ['off', '鳴らさない']], db().sound ? 'on' : 'off')}</select></label>
@@ -474,8 +480,9 @@ async function importData(file) {
 
 // ---- 種目の選択・編集ダイアログ ----
 let onPick = null;
-function openPicker(fn) {
+function openPicker(fn, label = '追加') {
   onPick = fn;
+  ui.pickLabel = label;
   ui.pickFilter = 'all';
   picker.innerHTML = `<header class="top"><h1>種目を選ぶ</h1>${iconBtn('closePicker', 'close', '閉じる')}</header>
     <div class="pad"><label class="sr" for="q">種目を検索</label><input id="q" type="search" placeholder="種目名や部位で検索" autocomplete="off">
@@ -485,8 +492,37 @@ function openPicker(fn) {
   picker.scrollTop = 0;
 }
 function listExercises() {
-  $('#exList').innerHTML = byPart(findEx($('#q').value, ui.pickFilter), (es) => `<ul class="list">${es.map((e) => `<li class="with">${figBtn(e.id)}<button class="row" data-act="pick" data-id="${esc(e.id)}"><span><b>${esc(e.name)}</b>${subText(e.id)}</span><i class="plus">追加</i></button></li>`).join('')}</ul>`)
+  $('#exList').innerHTML = byPart(findEx($('#q').value, ui.pickFilter), (es) => `<ul class="list">${es.map((e) => pickRow(e, ui.pickLabel)).join('')}</ul>`)
     || '<p class="empty">見つかりませんでした。下のボタンから作れます。</p>';
+}
+
+const pickRow = (e, label, attrs = '') => `<li class="with">${figBtn(e.id)}<button class="row" data-act="${attrs ? 'swapTo' : 'pick'}" data-id="${esc(e.id)}" ${attrs}><span><b>${esc(e.name)}</b>${subText(e.id)}</span><i class="plus">${label}</i></button></li>`;
+// 代わりの種目: 似た動き、同じ部位の順に出す
+function openSwap(ei) {
+  const now = db().active.entries[ei], x = ex(now.exId), used = new Set(db().active.entries.map((e) => e.exId));
+  const same = easyFirst(db().exercises.filter((e) => !e.hidden && !used.has(e.id) && (e.part === x.part || isSimilar(e.id, x.id))));
+  const near = same.filter((e) => isSimilar(e.id, x.id)), rest = same.filter((e) => !near.includes(e));
+  const list = (t, es) => (es.length ? `<h3 class="part">${t}</h3><ul class="list">${es.map((e) => pickRow(e, '入れ替える', `data-e="${ei}"`)).join('')}</ul>` : '');
+  picker.innerHTML = `<header class="top"><h1>代わりの種目</h1>${iconBtn('closePicker', 'close', '閉じる')}</header>
+    <div class="pad"><p class="note">「${esc(x.name)}」の代わりを選びます。今回だけ入れ替わり、メニューは変わりません。${now.sets.some((s) => s.done) ? '完了したセットは残し、残りのセットだけを入れ替えます。' : ''}</p>
+    ${list('似た動き', near)}${list('同じ部位', rest)}${same.length ? '' : '<p class="empty">同じ部位の種目がほかにありません。</p>'}
+    <button class="line" data-act="swapAny" data-e="${ei}">すべての種目から選ぶ</button></div>`;
+  if (!picker.open) picker.showModal();
+  picker.scrollTop = 0;
+}
+function swap(ei, id) {
+  const a = db().active, now = a.entries[ei];
+  if (a.entries.some((e) => e.exId === id)) return toast('すでに追加されています');
+  const done = now.sets.filter((s) => s.done), left = now.sets.length - done.length;
+  const next = { exId: id, sets: makeSets(id, left, a.date) };
+  if (done.length) {
+    // 予定していたセット数を残し、次回「全部できた」と扱わないようにする
+    now.plan = Math.max(now.plan || 0, now.sets.length);
+    now.sets = done;
+    a.entries.splice(ei + 1, 0, next);
+  } else a.entries[ei] = next;
+  redraw();
+  toast(`${ex(id).name}に入れ替えました`);
 }
 
 // 種目の検索と絞り込み(種目選びと、やり方一覧で使う)
@@ -514,6 +550,7 @@ function openExForm(id) {
     <label>部位<select id="exPart">${options(PARTS.map((p) => [p, p]), e?.part ?? '胸')}</select></label>
     <label>記録のしかた<select id="exKind" ${recorded ? 'disabled' : ''}>${options(Object.entries(KINDS), e?.kind ?? 'weight')}</select></label>
     ${recorded ? '<p class="note">記録がある種目の記録のしかたは変えられません。</p>' : ''}
+    <label>重さを増やす幅(重量を記録する種目のみ)<select id="exStep">${options([['', `自動(${id ? autoStep(id) : db().step}kg)`], ...STEPS.map((s) => [s, `${s}kg`])], e?.step ?? '')}</select></label>
     <label>やり方のメモ<textarea id="exNote" rows="3" maxlength="1000" placeholder="マシンの設定や意識することなど">${esc(e?.note ?? '')}</textarea></label>
     <button class="main">保存</button>${e ? `<button type="button" class="text" data-act="delEx" data-id="${esc(id)}">種目を削除</button>` : ''}</form>`;
   if (!picker.open) picker.showModal();
@@ -544,7 +581,7 @@ function openGuide(id) {
       : e.note ? '' : '<p class="empty">自分で作った種目のやり方は、下のボタンからメモに書いておけます。</p>'}
     ${e.note ? `<section class="card"><h2>自分のメモ</h2><p class="own">${esc(e.note)}</p></section>` : ''}
     <a class="line" target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/results?search_query=${encodeURIComponent(e.name + ' やり方')}">YouTubeで動画を探す</a>
-    ${ex(id) ? `<button class="line" data-act="noteEx" data-id="${esc(id)}">${e.note ? 'メモを編集' : '自分のメモを書く'}</button>` : ''}</div>`;
+    ${ex(id) ? `<button class="line" data-act="noteEx" data-id="${esc(id)}">${ex(id).kind === 'weight' ? 'メモ・増やす幅を編集' : e.note ? 'メモを編集' : '自分のメモを書く'}</button>` : ''}</div>`;
   if (!guide.open) guide.showModal();
   guide.scrollTop = 0;
 }
@@ -560,7 +597,7 @@ const acts = {
   addTemplate(d) { addTemplate(d.t); redraw(); toast('メニューに追加しました'); },
   start: (d) => start(d.menu ? menuOf(d) : null),
   step(d) {
-    const s = entry(d).sets[d.s], by = d.k === 'w' ? db().step : kindOf(entry(d).exId) === 'time' ? 5 : 1;
+    const s = entry(d).sets[d.s], by = d.k === 'w' ? stepOf(entry(d).exId) : kindOf(entry(d).exId) === 'time' ? 5 : 1;
     s[d.k] = Math.min(99999, Math.max(0, Math.round(((s[d.k] ?? 0) + by * d.d) * 100) / 100));
     $(`#f-${d.e}-${d.s}-${d.k}`).value = s[d.k];
     commit();
@@ -592,6 +629,10 @@ const acts = {
     db().active.entries.splice(d.e, 1);
     redraw();
   },
+  swap: (d) => openSwap(+d.e),
+  swapTo(d) { picker.close(); swap(+d.e, d.id); },
+  swapAny: (d) => openPicker((id) => swap(+d.e, id), '入れ替える'),
+  backupLater() { db().backupLater = addDays(ymd(), 7); redraw(); toast('1週間後にもう一度お知らせします'); },
   pickForWorkout() {
     openPicker((id) => {
       const a = db().active;
@@ -710,6 +751,7 @@ document.addEventListener('change', (e) => {
     if (isYmd(t.value) && t.value <= ymd()) { db().active.date = t.value; redraw(); } else t.value = db().active.date;
   } else if (t.id === 'gEx') { ui.exId = t.value; render(); }
   else if (t.id === 'stepSel') { db().step = Number(t.value); commit(); }
+  else if (t.id === 'dbStepSel') { db().dbStep = Number(t.value); commit(); }
   else if (t.id === 'restSel') { db().rest = Number(t.value); commit(); }
   else if (t.id === 'soundSel') { db().sound = t.value === 'on'; commit(); }
   else if (t.id === 'importFile' && t.files[0]) { importData(t.files[0]); t.value = ''; }
@@ -721,7 +763,7 @@ document.addEventListener('submit', (e) => {
   const name = $('#exName').value.trim(), id = e.target.dataset.id;
   if (!name) return toast('種目名を入力してください');
   if (db().exercises.some((x) => !x.hidden && x.id !== id && x.name === name)) return toast('同じ名前の種目があります');
-  const v = { name, part: $('#exPart').value, kind: $('#exKind').value, note: $('#exNote').value.trim() };
+  const v = { name, part: $('#exPart').value, kind: $('#exKind').value, note: $('#exNote').value.trim(), step: Number($('#exStep').value) || null };
   const target = ex(id) ?? { id: newId(), hidden: false };
   if (!ex(id)) db().exercises.push(target);
   Object.assign(target, v);

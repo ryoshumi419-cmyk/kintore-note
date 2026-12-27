@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import * as c from '../docs/js/core.js';
-import { GUIDE, TEMPLATES, gearOf } from '../docs/js/guide.js';
+import { GUIDE, TEMPLATES, gearOf, isSimilar } from '../docs/js/guide.js';
 import { FIGURES, figure } from '../docs/js/figures.js';
 
 const w = (id, date, exId, sets, at = 0) => ({ id, date, at, name: '', memo: '', menuId: '', entries: [{ exId, sets: sets.map(([w, r]) => ({ w, r })) }] });
@@ -109,6 +109,36 @@ test('今日の目標: 予定のセットを全部10回できたときだけ、�
   assert.doesNotMatch(c.advice(sets([40, 10]), 'weight', 2.5), up);
   assert.match(c.advice(sets([null, 15], [null, 20]), 'time', 2.5, 2), /全セット20秒/);
   assert.match(c.advice(sets([null, 20], [null, 20]), 'time', 2.5, 2), /秒数を増やして/);
+});
+
+test('今日の目標: 次の重さとの差が大きい軽い種目は、先に回数を増やす', () => {
+  const two = (w, r) => [{ w, r }, { w, r }];
+  assert.match(c.advice(two(2, 10), 'weight', 1, 2), /先に全セット15回/);
+  assert.match(c.advice(two(2, 15), 'weight', 1, 2), /3kgに挑戦/);
+  assert.match(c.advice(two(5, 10), 'weight', 1, 2), /6kgに挑戦/);
+  assert.match(c.advice(two(0, 10), 'weight', 1, 2), /15回/);
+  assert.match(c.advice(two(20, 10), 'weight', 2.5, 2), /22\.5kgに挑戦/);
+  assert.match(c.advice(two(2, 8), 'weight', 1, 2), /全セット10回をめざ/);
+});
+
+test('バックアップの声かけ', () => {
+  const ws = (...d) => d.map((date) => ({ date })), t = '2026-12-31', need = (workouts, lastBackup, backupLater) => c.needBackup({ workouts, lastBackup, backupLater }, t);
+  assert.equal(need(ws('2026-12-01', '2026-12-02'), null), false);
+  assert.equal(need(ws('2026-12-01', '2026-12-02', '2026-12-03'), null), true);
+  assert.equal(need(ws('2026-12-01', '2026-12-02', '2026-12-03'), null, '2027-01-01'), false);
+  assert.equal(need(ws('2026-12-01', '2026-12-02', '2026-12-03'), null, t), true);
+  assert.equal(need(ws('2026-12-20'), '2026-12-02'), false);
+  assert.equal(need(ws('2026-12-20'), '2026-12-01'), true);
+  assert.equal(need(ws('2026-11-20'), '2026-12-01'), false);
+});
+
+test('代わりの種目: おすすめメニューの種目には、似た動きの候補がある', () => {
+  const xs = c.initialData().exercises;
+  for (const t of TEMPLATES) for (const [id] of t.items) {
+    const part = xs.find((x) => x.id === id).part;
+    assert.ok(xs.some((x) => x.id !== id && (isSimilar(x.id, id) || x.part === part)), id);
+  }
+  assert.ok(isSimilar('x4', 'x2') && !isSimilar('x4', 'x7') && !isSimilar('own', 'own'));
 });
 
 test('おすすめ: 昨日と同じ部位を避け、名前を変えても記録とのつながりを保つ', () => {

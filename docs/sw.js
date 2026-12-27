@@ -1,5 +1,5 @@
 // オフライン用キャッシュ。docs/ 内のファイルを変更したら VERSION を必ず上げること。
-const VERSION = 'v4';
+const VERSION = 'v5';
 const CACHE = 'kintore-' + VERSION;
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
