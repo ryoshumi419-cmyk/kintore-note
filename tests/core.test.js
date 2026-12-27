@@ -90,9 +90,22 @@ test('以前の版のデータには新しい種目だけを加え、記録と�
   Object.assign(d, { version: 1, exercises: d.exercises.slice(0, 26), workouts: [w('a', '2026-12-01', 'x0', [[60, 10]])], menus: [{ id: 'm1', name: '胸の日', items: [{ exId: 'x0', sets: 3 }] }] });
   d.exercises.push({ id: 'own', name: 'ヒップリフト', part: '脚', kind: 'body', hidden: false, note: '' });
   const n = c.normalize(d);
-  assert.deepEqual(n.exercises.slice(26).map((e) => e.id), ['own', 'x26', 'x28']);
+  assert.deepEqual(n.exercises.slice(26).map((e) => e.id), ['own', 'x26', 'x28', 'x29']);
   assert.deepEqual([n.workouts, n.menus], [d.workouts, d.menus]);
   assert.equal(c.normalize(n).exercises.length, n.exercises.length);
+});
+
+test('版3のデータにはダンベルスクワットだけを加え、一覧から外した種目は戻さない', () => {
+  const d = c.initialData();
+  d.version = 3;
+  d.exercises = d.exercises.filter((e) => e.id !== 'x29' && e.id !== 'x27');
+  d.exercises.find((e) => e.id === 'x26').hidden = true;
+  const n = c.normalize(d);
+  assert.deepEqual(n.exercises.slice(-1).map((e) => [e.name, e.kind]), [['ダンベルスクワット', 'weight']]);
+  assert.ok(!n.exercises.some((e) => e.id === 'x27') && n.exercises.find((e) => e.id === 'x26').hidden);
+  n.exercises.at(-1).hidden = true;
+  assert.equal(c.normalize(n).exercises.filter((e) => e.id === 'x29' && e.hidden).length, 1);
+  assert.ok(isSimilar('x11', 'x29') && gearOf('x29') === GEAR.dumbbell);
 });
 
 test('今日の目標: 予定のセットを全部10回できたときだけ、重くするよう勧める', () => {

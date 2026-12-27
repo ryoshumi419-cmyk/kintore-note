@@ -220,9 +220,12 @@ const SEED = {
   腹: ['クランチ:body', 'レッグレイズ:body', 'プランク:time'],
 };
 
-// 版2で追加した種目。以前の保存データにも normalize で加える
-const ADDED = [['x26', '自重スクワット', '脚'], ['x27', 'ヒップリフト', '脚'], ['x28', 'ひざつき腕立て伏せ', '胸']]
-  .map(([id, name, part]) => ({ id, name, part, kind: 'body', hidden: false, note: '', step: null }));
+// あとから追加した種目と、追加した版。それより前の版の保存データにも normalize で加える
+const ADDED = [
+  [2, 'x26', '自重スクワット', '脚', 'body'], [2, 'x27', 'ヒップリフト', '脚', 'body'], [2, 'x28', 'ひざつき腕立て伏せ', '胸', 'body'],
+  [4, 'x29', 'ダンベルスクワット', '脚', 'weight'],
+].map(([since, id, name, part, kind]) => ({ since, exercise: { id, name, part, kind, hidden: false, note: '', step: null } }));
+const added = (version) => ADDED.filter((a) => !(version >= a.since)).map((a) => ({ ...a.exercise }));
 
 export function initialData() {
   const exercises = [];
@@ -232,8 +235,8 @@ export function initialData() {
       exercises.push({ id: 'x' + exercises.length, name, part, kind, hidden: false, note: '', step: null });
     }
   }
-  exercises.push(...ADDED.map((a) => ({ ...a })));
-  return { app: 'kintore', version: 3, exercises, welcomed: false, menus: [], workouts: [], active: null, step: 2.5, dbStep: 1, rest: 90, sound: true, mode: 'step', lastBackup: null, backupLater: null };
+  exercises.push(...added(0));
+  return { app: 'kintore', version: 4, exercises, welcomed: false, menus: [], workouts: [], active: null, step: 2.5, dbStep: 1, rest: 90, sound: true, mode: 'step', lastBackup: null, backupLater: null };
 }
 
 const str = (v, max = 60) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -254,9 +257,7 @@ export function normalize(raw) {
       note: str(e.note, 1000),
       step: STEPS.includes(e.step) ? e.step : null,
     }));
-  if (!(raw.version >= 2)) {
-    exercises.push(...ADDED.filter((a) => !exercises.some((e) => e.id === a.id || e.name === a.name)).map((a) => ({ ...a })));
-  }
+  exercises.push(...added(raw.version).filter((a) => !exercises.some((e) => e.id === a.id || e.name === a.name)));
   const known = new Set(exercises.map((e) => e.id));
   const set = (s) => ({ w: num(s?.w), r: num(s?.r), ...(s?.done === true ? { done: true } : {}), ...(Object.hasOwn(FEELS, s?.f) ? { f: s.f } : {}) });
   const entries = (v) => arr(v).filter((e) => known.has(e?.exId)).map((e) => ({
@@ -269,7 +270,7 @@ export function normalize(raw) {
     menuId: str(w.menuId) || (!(raw.version >= 3) && str(w.name) && str(arr(raw.menus).find((m) => m?.name === w.name)?.id)) || '',
   });
   return {
-    app: 'kintore', version: 3, exercises, welcomed: raw.welcomed === true,
+    app: 'kintore', version: 4, exercises, welcomed: raw.welcomed === true,
     menus: arr(raw.menus).filter((m) => m && str(m.id)).map((m) => ({
       id: str(m.id), name: str(m.name),
       items: arr(m.items).filter((i) => known.has(i?.exId))
