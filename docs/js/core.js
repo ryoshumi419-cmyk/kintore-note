@@ -85,11 +85,32 @@ export function bestScore(workouts, exId, kind, date, excludeId) {
   return best;
 }
 
+// 種目を初めて行うときに入れておく回数・秒数
+export const goalOf = (kind) => (kind === 'time' ? 20 : 10);
+
+// 前回の結果から、今日の目標を一言で返す
+export function advice(prev, kind, step) {
+  const goal = goalOf(kind), ok = prev.every((s) => s.r >= goal);
+  if (kind === 'weight') {
+    const top = Math.max(...prev.map((s) => s.w || 0));
+    return ok ? `前回は全セット${goal}回できました。今日は${fmt(top + step, 2)}kgに挑戦してみましょう。`
+      : `前回と同じ重さで、全セット${goal}回をめざしましょう。`;
+  }
+  const unit = kind === 'time' ? '秒' : '回';
+  return ok ? `前回より少しだけ、${unit}数を増やしてみましょう。` : `まずは全セット${goal}${unit}をめざしましょう。`;
+}
+
+// 次に行うメニュー: いちばん長く行っていないもの。まだ行っていないものを優先する
+export function nextMenu(menus, workouts) {
+  const last = (m) => workouts.findLastIndex((w) => w.name === m.name);
+  return menus.filter((m) => m.items.length).reduce((a, m) => (!a || last(m) < last(a) ? m : a), null);
+}
+
 export const METRICS = {
   weight: [
-    { id: 'max', name: '最大重量', unit: 'kg', of: (ss) => Math.max(...ss.map((s) => s.w || 0)) },
-    { id: 'rm', name: '推定1RM', unit: 'kg', of: (ss) => Math.max(...ss.map((s) => e1rm(s.w || 0, s.r))) },
-    { id: 'vol', name: '総負荷量', unit: 'kg', of: (ss) => ss.reduce((a, s) => a + (s.w || 0) * s.r, 0) },
+    { id: 'max', name: '最大重量', unit: 'kg', help: 'その日に持ち上げた、いちばん重い重さです。', of: (ss) => Math.max(...ss.map((s) => s.w || 0)) },
+    { id: 'rm', name: '限界の目安', unit: 'kg', help: '1回だけ持ち上げられる重さの推定値(1RM)です。重さ ×(1 + 回数 ÷ 30)で計算します。', of: (ss) => Math.max(...ss.map((s) => e1rm(s.w || 0, s.r))) },
+    { id: 'vol', name: '合計重量', unit: 'kg', help: '重さ × 回数を全部足したもので、運動した量の目安です。', of: (ss) => ss.reduce((a, s) => a + (s.w || 0) * s.r, 0) },
   ],
   body: [
     { id: 'max', name: '最大回数', unit: '回', of: (ss) => Math.max(...ss.map((s) => s.r)) },
@@ -160,6 +181,10 @@ const SEED = {
   腹: ['クランチ:body', 'レッグレイズ:body', 'プランク:time'],
 };
 
+// 版2で追加した種目。以前の保存データにも normalize で加える
+const ADDED = [['x26', '自重スクワット', '脚'], ['x27', 'ヒップリフト', '脚'], ['x28', 'ひざつき腕立て伏せ', '胸']]
+  .map(([id, name, part]) => ({ id, name, part, kind: 'body', hidden: false, note: '' }));
+
 export function initialData() {
   const exercises = [];
   for (const [part, names] of Object.entries(SEED)) {
@@ -168,13 +193,8 @@ export function initialData() {
       exercises.push({ id: 'x' + exercises.length, name, part, kind, hidden: false, note: '' });
     }
   }
-  const pick = (name, sets) => ({ exId: exercises.find((e) => e.name === name).id, sets });
-  const menus = [
-    { id: 'm1', name: '胸の日', items: [pick('ベンチプレス', 3), pick('ダンベルフライ', 3), pick('トライセプスプレスダウン', 3)] },
-    { id: 'm2', name: '背中の日', items: [pick('ラットプルダウン', 3), pick('ベントオーバーロウ', 3), pick('アームカール', 3)] },
-    { id: 'm3', name: '脚の日', items: [pick('スクワット', 3), pick('レッグプレス', 3), pick('レッグカール', 3)] },
-  ];
-  return { app: 'kintore', version: 1, exercises, menus, workouts: [], active: null, step: 2.5, lastBackup: null };
+  exercises.push(...ADDED.map((a) => ({ ...a })));
+  return { app: 'kintore', version: 2, exercises, welcomed: false, menus: [], workouts: [], active: null, step: 2.5, lastBackup: null };
 }
 
 const str = (v, max = 60) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -194,6 +214,9 @@ export function normalize(raw) {
       hidden: e.hidden === true,
       note: str(e.note, 1000),
     }));
+  if (!(raw.version >= 2)) {
+    exercises.push(...ADDED.filter((a) => !exercises.some((e) => e.id === a.id || e.name === a.name)).map((a) => ({ ...a })));
+  }
   const known = new Set(exercises.map((e) => e.id));
   const set = (s) => ({ w: num(s?.w), r: num(s?.r), ...(s?.done === true ? { done: true } : {}) });
   const entries = (v) => arr(v).filter((e) => known.has(e?.exId)).map((e) => ({ exId: e.exId, sets: arr(e.sets).map(set) }));
@@ -202,7 +225,7 @@ export function normalize(raw) {
     name: str(w.name), memo: str(w.memo, 1000), entries: entries(w.entries),
   });
   return {
-    app: 'kintore', version: 1, exercises,
+    app: 'kintore', version: 2, exercises, welcomed: raw.welcomed === true,
     menus: arr(raw.menus).filter((m) => m && str(m.id)).map((m) => ({
       id: str(m.id), name: str(m.name),
       items: arr(m.items).filter((i) => known.has(i?.exId))

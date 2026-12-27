@@ -1,9 +1,9 @@
 // オフライン用キャッシュ。docs/ 内のファイルを変更したら VERSION を必ず上げること。
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = 'kintore-' + VERSION;
 const FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
-  'js/app.js', 'js/core.js', 'js/store.js', 'js/chart.js', 'js/guide.js',
+  'js/app.js', 'js/core.js', 'js/store.js', 'js/chart.js', 'js/guide.js', 'js/figures.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 

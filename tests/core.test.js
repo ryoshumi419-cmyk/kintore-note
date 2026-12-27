@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import * as c from '../docs/js/core.js';
-import { GUIDE } from '../docs/js/guide.js';
+import { GUIDE, TEMPLATES, gearOf } from '../docs/js/guide.js';
+import { FIGURES, figure } from '../docs/js/figures.js';
 
 const w = (id, date, exId, sets, at = 0) => ({ id, date, at, name: '', memo: '', entries: [{ exId, sets: sets.map(([w, r]) => ({ w, r })) }] });
 const weight = () => 'weight';
@@ -78,7 +79,33 @@ test('初期種目すべてに、対応するやり方がある', () => {
     const g = GUIDE[x.id];
     assert.equal(g?.name, x.name);
     assert.ok(g.m && g.s.length >= 3 && g.t.length && g.c.length, x.name);
+    assert.ok(gearOf(x.id), x.name);
+    assert.ok(FIGURES[x.id]?.q.length === 2 && !figure(x.id).includes('NaN'), x.name);
   }
+  for (const t of TEMPLATES) for (const [id] of t.items) assert.ok(GUIDE[id], t.name);
+});
+
+test('以前の版のデータには新しい種目だけを加え、記録とメニューは残す', () => {
+  const d = c.initialData();
+  Object.assign(d, { version: 1, exercises: d.exercises.slice(0, 26), workouts: [w('a', '2026-12-01', 'x0', [[60, 10]])], menus: [{ id: 'm1', name: '胸の日', items: [{ exId: 'x0', sets: 3 }] }] });
+  d.exercises.push({ id: 'own', name: 'ヒップリフト', part: '脚', kind: 'body', hidden: false, note: '' });
+  const n = c.normalize(d);
+  assert.deepEqual(n.exercises.slice(26).map((e) => e.id), ['own', 'x26', 'x28']);
+  assert.deepEqual([n.workouts, n.menus], [d.workouts, d.menus]);
+  assert.equal(c.normalize(n).exercises.length, n.exercises.length);
+});
+
+test('今日の目標: 全セット達成なら重く、未達なら同じ重さ', () => {
+  assert.match(c.advice([{ w: 40, r: 10 }, { w: 40, r: 12 }], 'weight', 2.5), /42\.5kg/);
+  assert.match(c.advice([{ w: 40, r: 10 }, { w: 40, r: 8 }], 'weight', 2.5), /同じ重さ/);
+  assert.match(c.advice([{ w: null, r: 15 }], 'time', 2.5), /20秒/);
+});
+
+test('次のメニューは、いちばん長く行っていないもの', () => {
+  const m = ['A', 'B', 'C'].map((name) => ({ name, items: [{}] })), ws = ['A', 'B', 'C', 'A'].map((name) => ({ name }));
+  assert.equal(c.nextMenu(m, ws).name, 'B');
+  assert.equal(c.nextMenu(m, ws.slice(0, 1)).name, 'B');
+  assert.equal(c.nextMenu([{ name: 'D', items: [] }], ws), null);
 });
 
 test('やり方のメモがない以前の保存データも読める', () => {

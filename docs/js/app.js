@@ -1,12 +1,13 @@
 // 画面の描画と操作
 import {
   PARTS, PART_SHORT, KINDS, STEPS, METRICS, newId, ymd, parseYmd, addDays, addMonths, weekStart, isYmd,
-  num, fmt, validSet, setScore, setText, byDate, previousEntry, bestScore,
+  num, fmt, validSet, setScore, setText, byDate, previousEntry, bestScore, goalOf, advice, nextMenu,
   exerciseSeries, workoutTotals, buckets, normalize,
 } from './core.js';
 import { store, load, save, onExternalChange } from './store.js';
 import { drawChart } from './chart.js';
-import { BASICS, GUIDE } from './guide.js';
+import { BASICS, GUIDE, TEMPLATES, HOWTO, FAQ, WORDS, gearOf, isEasy } from './guide.js';
+import { figure, thumb } from './figures.js';
 
 const $ = (s, root = document) => root.querySelector(s);
 const view = $('#view'), picker = $('#picker'), guide = $('#guide');
@@ -45,6 +46,7 @@ const I = {
   menus: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
   calendar: '<path d="M4 6h16v14H4zM4 10.5h16M8 3.5V7M16 3.5V7"/>',
   graph: '<path d="M4 4v16h16M7.5 15l4-4.5 3 2.5 5-6.5"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.1.9-1.1 1.8M12 16.8h.01"/>',
   gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   back: '<path d="M14.5 5l-7 7 7 7"/>', next: '<path d="M9.5 5l7 7-7 7"/>',
   up: '<path d="M6 14.5l6-6 6 6"/>', down: '<path d="M6 9.5l6 6 6-6"/>',
@@ -90,23 +92,82 @@ function homeView() {
   const n = week.filter((d) => done.has(d)).length;
   const a = db().active, last = db().workouts.at(-1);
   const old = db().workouts.length >= 10 && (!db().lastBackup || db().lastBackup < addDays(today, -30));
+  const status = done.has(today) ? '今日はおつかれさまでした。ゆっくり休みましょう'
+    : !db().workouts.length ? 'まずは週2日をめざしましょう'
+      : done.has(addDays(today, -1)) ? '昨日もがんばりました。同じ部位は1〜2日休ませましょう'
+        : '週2〜3日が目安です';
+  const choose = !a && !db().welcomed && !db().workouts.length;
+  const next = nextMenu(db().menus, db().workouts), rest = db().menus.filter((m) => m !== next);
   return `
   <section class="hero">
-    <header class="top"><h1>${dateText(today)}</h1><a class="icon" href="#settings" aria-label="設定">${icon('gear')}</a></header>
+    <header class="top"><h1>${dateText(today)}</h1><a class="icon" href="#help" aria-label="使い方">${icon('help')}</a><a class="icon" href="#settings" aria-label="設定">${icon('gear')}</a></header>
     ${barbell(n)}
     <p class="count">今週 <b>${n}</b> 日トレーニング</p>
+    <p class="status">${status}</p>
     <ol class="week">${week.map((d) => `<li class="${done.has(d) ? 'did' : ''} ${d === today ? 'now' : ''}">
       <span>${WD[parseYmd(d).getDay()]}</span><i>${done.has(d) ? icon('check') + '<em class="sr">実施</em>' : parseYmd(d).getDate()}</i></li>`).join('')}</ol>
   </section>
   <div class="pad">
     ${a ? `<a class="resume" href="#workout"><span><b>${esc(a.name || 'トレーニング')}</b><small>${a.editId ? '記録を編集中' : '記録の途中です'}・${dateText(a.date)}</small></span><strong>続ける</strong></a>` : ''}
-    <h2>${a ? 'メニュー' : 'メニューを選んで開始'}</h2>
-    <ul class="list">${db().menus.map((m) => `<li><button class="row" data-act="start" data-menu="${esc(m.id)}">
+    ${choose ? `<section class="card welcome"><h2>はじめての方へ</h2><p>どこでトレーニングしますか? 初心者向けのメニューを用意します。</p>
+      <div class="pick">${[[TEMPLATES[0], 'ジムで', 'マシンを使う'], [TEMPLATES[1], '自宅で', '道具はいらない']].map(([t, name, sub]) =>
+        `<button data-act="welcome" data-t="${t.id}">${thumb(t.items[0][0])}<b>${name}</b><small>${sub}</small></button>`).join('')}</div>
+      <button class="text" data-act="skipWelcome">自分でメニューを作る</button></section>`
+    : next ? `<section class="card next"><small>${rest.length ? '次のおすすめ' : 'あなたのメニュー'}</small><h2>${esc(next.name || '名前なし')}</h2>
+      <ul class="mini">${next.items.map((i) => `<li><button data-act="guide" data-id="${esc(i.exId)}">${thumbBox(i.exId)}<span><b>${esc(ex(i.exId)?.name)}</b><small>${i.sets}セット</small></span></button></li>`).join('')}</ul>
+      ${a ? '' : `<button class="main" data-act="start" data-menu="${esc(next.id)}">はじめる</button>`}<p class="note">約${minutes(next)}分</p></section>` : ''}
+    ${choose || a ? '' : `<h2>${next ? 'ほかのメニュー' : 'メニューを選んで開始'}</h2>
+    <ul class="list">${rest.map((m) => `<li><button class="row" data-act="start" data-menu="${esc(m.id)}">
       <span><b>${esc(m.name || '名前なし')}</b><small>${m.items.map((i) => esc(ex(i.exId)?.name)).join('、') || '種目が未登録です'}</small></span>${icon('next')}</button></li>`).join('')}
-      <li><button class="row" data-act="start"><span><b>メニューなしで開始</b><small>種目をその場で選びます</small></span>${icon('next')}</button></li></ul>
+      <li><a class="row" href="#templates"><span><b>おすすめメニューを見る</b><small>目的に合わせて追加できます</small></span>${icon('next')}</a></li>
+      <li><button class="row" data-act="start"><span><b>メニューなしで開始</b><small>種目をその場で選びます</small></span>${icon('next')}</button></li></ul>`}
     ${last ? `<h2>前回のトレーニング</h2>${workoutCard(last)}` : ''}
     ${old ? '<p class="note">記録はこの端末の中だけにあります。<a href="#settings">バックアップを保存</a>しておくと安心です。</p>' : ''}
   </div>`;
+}
+const thumbBox = (id) => `<span class="thumb">${thumb(id) || icon('home')}</span>`;
+// 1セット約40秒+休憩90秒で見積もり、5分単位に丸める
+const minutes = (m) => Math.max(5, Math.round((m.items.reduce((a, i) => a + i.sets, 0) * 130) / 300) * 5);
+
+function templatesView() {
+  return `${top('おすすめメニュー', backBtn('menus'))}<div class="pad">${TEMPLATES.map((t) => `<section class="card"><small>${t.for}・約${minutes({ items: t.items.map(([, sets]) => ({ sets })) })}分</small><h2>${t.name}</h2>
+    <p>${t.text}</p><ul class="mini">${t.items.map(([id, sets]) => `<li><button data-act="guide" data-id="${id}">${thumbBox(id)}<span><b>${esc(GUIDE[id].name)}</b><small>${sets}セット</small></span></button></li>`).join('')}</ul>
+    ${db().menus.some((m) => m.name === t.name) ? '<p class="note">追加済みです</p>' : `<button class="line" data-act="addTemplate" data-t="${t.id}">このメニューを追加</button>`}</section>`).join('')}</div>`;
+}
+function addTemplate(id) {
+  const t = TEMPLATES.find((x) => x.id === id);
+  const items = t.items.map(([exId, sets]) => {
+    const e = ex(exId) ?? db().exercises.find((x) => x.name === GUIDE[exId].name);
+    if (e) e.hidden = false;
+    return e && { exId: e.id, sets };
+  }).filter(Boolean);
+  db().menus = [{ id: newId(), name: t.name, items }, ...db().menus];
+  db().welcomed = true;
+}
+
+function helpView() {
+  return `${top('使い方', backBtn('home'))}<div class="pad">
+    <section class="card"><h2>記録の流れ</h2><ol class="steps">${HOWTO.map(([a, b]) => `<li><span><b>${a}</b><small>${b}</small></span></li>`).join('')}</ol></section>
+    <section class="card"><h2>けがを防ぐために</h2><ul class="dots">${BASICS.map((t) => `<li>${t}</li>`).join('')}</ul></section>
+    <h2>よくある質問</h2><div class="card qa">${FAQ.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div>
+    <h2>用語</h2><dl class="card words">${WORDS.map(([w, t]) => `<div><dt>${w}</dt><dd>${t}</dd></div>`).join('')}</dl>
+    <a class="line" href="#guides">種目のやり方を見る</a></div>`;
+}
+
+function doneView() {
+  const w = db().workouts.find((x) => x.id === ui.doneId);
+  if (!w) return homeView();
+  const t = workoutTotals(w, kindOf), days = new Set(db().workouts.map((x) => x.date)).size;
+  const pr = w.entries.filter((e) => {
+    const k = kindOf(e.exId), best = bestScore(db().workouts, e.exId, k, w.date, w.id);
+    return best > 0 && e.sets.some((s) => setScore(s, k) > best + 1e-6);
+  });
+  return `${top('おつかれさまでした')}<div class="pad">
+    <div class="tiles"><div><small>セット</small><b>${t.sets}</b></div>${t.volume ? `<div><small>合計重量</small><b>${fmt(t.volume, 0)}<i>kg</i></b></div>` : ''}<div><small>これまで</small><b>${days}<i>日</i></b></div></div>
+    ${pr.length ? `<section class="card"><h2>自己ベスト更新</h2><ul class="dots">${pr.map((e) => `<li>${esc(ex(e.exId).name)}</li>`).join('')}</ul></section>` : ''}
+    <section class="card"><h2>このあと</h2><ul class="dots"><li>使った部位は1〜2日休ませましょう。</li><li>次に同じ種目をするときは、今日の重さと回数が最初から入ります。</li></ul></section>
+    ${workoutCard(w)}
+    <a class="main" href="#home">ホームへ</a><a class="line" href="#calendar">カレンダーで見る</a></div>`;
 }
 
 function workoutCard(w, tools = false) {
@@ -123,7 +184,7 @@ function makeSets(exId, count, date) {
   const prev = previousEntry(db().workouts, exId, date)?.sets;
   return Array.from({ length: count ?? prev?.length ?? 3 }, (_, i) => {
     const s = prev?.[Math.min(i, prev.length - 1)];
-    return { w: s?.w ?? null, r: s?.r ?? null };
+    return { w: s?.w ?? null, r: s?.r ?? goalOf(kindOf(exId)) };
   });
 }
 
@@ -143,7 +204,7 @@ function start(menu, date = ymd()) {
 
 const field = (ei, si, key, v, label) => `<div class="step">
   <button data-act="step" data-e="${ei}" data-s="${si}" data-k="${key}" data-d="-1" aria-label="${label}を減らす">−</button>
-  <input id="f-${ei}-${si}-${key}" data-set data-e="${ei}" data-s="${si}" data-k="${key}" inputmode="${key === 'w' ? 'decimal' : 'numeric'}" value="${v ?? ''}" maxlength="7" autocomplete="off" aria-label="${si + 1}セット目 ${label}">
+  <input id="f-${ei}-${si}-${key}" data-set data-e="${ei}" data-s="${si}" data-k="${key}" inputmode="${key === 'w' ? 'decimal' : 'numeric'}" value="${v ?? ''}" placeholder="${key === 'w' ? 'kg' : ''}" maxlength="7" autocomplete="off" aria-label="${si + 1}セット目 ${label}">
   <button data-act="step" data-e="${ei}" data-s="${si}" data-k="${key}" data-d="1" aria-label="${label}を増やす">+</button></div>`;
 
 function workoutView() {
@@ -151,25 +212,29 @@ function workoutView() {
   if (!a) {
     return `${top('記録', backBtn('home'))}<div class="pad"><p class="empty">記録中のトレーニングはありません。</p><a class="main" href="#home">ホームへ</a></div>`;
   }
-  return `${top(a.editId ? '記録を編集' : 'トレーニング', backBtn('home'))}
+  const all = a.entries.flatMap((e) => e.sets), fin = all.filter((s) => s.done).length;
+  return `${top(a.editId ? '記録を編集' : 'トレーニング', backBtn('home'), `<span class="prog">${fin} / ${all.length} セット</span>`)}
   <div class="pad">
+    ${!a.editId && !db().workouts.length ? `<section class="card tipcard"><h2>記録のしかた</h2><ol class="steps"><li><span>図を押して、やり方を確かめる</span></li><li><span>重さと回数を入れる。回数は10回が目安</span></li><li><span>1セット終わったら ✓ を押し、1〜2分休む</span></li></ol></section>` : ''}
     <div class="two"><label>名前<input id="wName" data-w="name" value="${esc(a.name)}" maxlength="60" placeholder="例: 胸の日"></label>
       <label>日付<input id="wDate" data-w="date" type="date" value="${a.date}" max="${ymd()}"></label></div>
     ${a.entries.map((e, ei) => {
       const x = ex(e.exId), k = x.kind;
       const prev = previousEntry(db().workouts, e.exId, a.date, a.editId);
       const best = bestScore(db().workouts, e.exId, k, a.date, a.editId);
-      const unit = k === 'time' ? '秒' : '回';
-      return `<section class="card ex"><header><div><h3>${esc(x.name)}</h3>
+      const unit = k === 'time' ? '秒' : '回', gear = k === 'weight' ? gearOf(e.exId) : null;
+      const tip = prev ? advice(prev.sets, k, db().step) : gear?.first || (k === 'weight' ? '軽い重さから始めます。' : `まずは${goalOf(k)}${unit}が目安です。できる範囲で大丈夫です。`);
+      return `<section class="card ex"><header>${figBtn(e.exId)}<div><h3>${esc(x.name)}</h3>
         <small>${prev ? `前回 ${md(prev.workout.date)}: ${prev.sets.map((s) => `<span>${setText(s, k)}</span>`).join(' ')}` : 'はじめての種目です'}</small></div>
-        ${guideBtn(e.exId)}${iconBtn('delEntry', 'close', x.name + 'を外す', `data-e="${ei}"`)}</header>
+        ${iconBtn('delEntry', 'close', x.name + 'を外す', `data-e="${ei}"`)}</header>
+        ${a.editId ? '' : `<p class="advice">${tip}${gear ? ` <span>${gear.rule}</span>` : ''}</p>`}
         <div class="sets ${k}"><div class="set head"><span></span>${k === 'weight' ? '<span>重量 kg</span>' : ''}<span>${unit === '秒' ? '時間 秒' : '回数'}</span><span>完了</span></div>
         ${e.sets.map((s, si) => `<div class="set ${s.done ? 'done' : ''}"><span class="no">${si + 1}</span>
           ${k === 'weight' ? field(ei, si, 'w', s.w, '重量') : ''}${field(ei, si, 'r', s.r, unit === '秒' ? '時間' : '回数')}
           <button class="tick-btn" id="done-${ei}-${si}" data-act="done" data-e="${ei}" data-s="${si}" aria-pressed="${!!s.done}" aria-label="${si + 1}セット目を完了">${icon('check')}</button>
           ${s.done && best > 0 && setScore(s, k) > best + 1e-6 ? '<p class="pr">自己ベスト更新</p>' : ''}</div>`).join('')}</div>
         <div class="btns"><button class="sub" id="addSet-${ei}" data-act="addSet" data-e="${ei}">セットを追加</button>
-          ${e.sets.length > 1 ? `<button class="sub" id="delSet-${ei}" data-act="delSet" data-e="${ei}">最後のセットを削除</button>` : ''}</div></section>`;
+          ${e.sets.length > 1 ? `<button class="sub" id="delSet-${ei}" data-act="delSet" data-e="${ei}">セットを減らす</button>` : ''}</div></section>`;
     }).join('') || '<p class="empty">種目を追加して記録を始めましょう。</p>'}
     <button class="line" data-act="pickForWorkout">種目を追加</button>
     <label>メモ<textarea id="wMemo" data-w="memo" rows="2" maxlength="1000" placeholder="体調やフォームの気づきなど">${esc(a.memo)}</textarea></label>
@@ -195,8 +260,9 @@ function finish() {
   commit();
   ui.day = w.date;
   ui.month = w.date.slice(0, 7) + '-01';
-  location.hash = 'calendar';
-  toast('トレーニングを保存しました');
+  ui.doneId = w.id;
+  location.hash = a.editId ? 'calendar' : 'done';
+  toast(a.editId ? '変更を保存しました' : 'トレーニングを保存しました');
 }
 
 // ---- メニュー ----
@@ -204,8 +270,9 @@ function menusView() {
   return `${top('メニュー')}<div class="pad">
     <ul class="list">${db().menus.map((m) => `<li><a class="row" href="#menu/${encodeURIComponent(m.id)}"><span><b>${esc(m.name || '名前なし')}</b>
       <small>${m.items.map((i) => `${esc(ex(i.exId)?.name)} ${i.sets}セット`).join('、') || '種目が未登録です'}</small></span>${icon('next')}</a></li>`).join('')}</ul>
-    ${db().menus.length ? '' : '<p class="empty">よく行う種目の組み合わせを登録すると、すぐに記録を始められます。</p>'}
-    <button class="main" data-act="newMenu">新しいメニューを作る</button>
+    ${db().menus.length ? '' : '<p class="empty">メニューは、1回に行う種目の組み合わせです。登録しておくと、すぐに記録を始められます。</p>'}
+    <a class="main" href="#templates">おすすめメニューから選ぶ</a>
+    <button class="line" data-act="newMenu">自分でメニューを作る</button>
     <a class="line" href="#guides">種目のやり方を見る</a></div>`;
 }
 
@@ -215,7 +282,7 @@ function menuView(id) {
   const at = `data-menu="${esc(m.id)}"`;
   return `${top('メニューを編集', backBtn('menus'))}<div class="pad">
     <label>メニュー名<input id="mName" data-menuname="${esc(m.id)}" value="${esc(m.name)}" maxlength="60" placeholder="例: 胸の日"></label>
-    ${m.items.map((it, i) => `<section class="card item"><header><div><h3>${esc(ex(it.exId)?.name)}</h3></div>${guideBtn(it.exId)}</header>
+    ${m.items.map((it, i) => `<section class="card item"><header>${figBtn(it.exId)}<div><h3>${esc(ex(it.exId)?.name)}</h3>${subText(it.exId)}</div></header>
       <div class="btns"><div class="step"><button id="ms-${i}-d" data-act="mSets" ${at} data-i="${i}" data-d="-1" aria-label="セット数を減らす">−</button><output>${it.sets}セット</output>
       <button id="ms-${i}-u" data-act="mSets" ${at} data-i="${i}" data-d="1" aria-label="セット数を増やす">+</button></div>
       <button class="icon" data-act="mMove" ${at} data-i="${i}" data-d="-1" aria-label="上へ移動" ${i ? '' : 'disabled'}>${icon('up')}</button>
@@ -253,7 +320,7 @@ function calendarView() {
 
 // ---- グラフ ----
 const PERIODS = [['1m', '1か月'], ['3m', '3か月'], ['1y', '1年'], ['all', '全期間']];
-const TOTALS = [['volume', '総負荷量'], ['sets', 'セット数']];
+const TOTALS = [['volume', '合計重量'], ['sets', 'セット数']];
 
 function graphData() {
   const today = ymd(), ws = db().workouts;
@@ -280,7 +347,7 @@ const table = (head, rows) => `<details><summary>数値を表で見る</summary>
 
 function graphView() {
   if (!db().workouts.length) {
-    return `${top('グラフ')}<div class="pad"><p class="empty">トレーニングを記録すると、重量の伸びと総負荷量がここに表示されます。</p><a class="main" href="#home">トレーニングを始める</a></div>`;
+    return `${top('グラフ')}<div class="pad"><p class="empty">トレーニングを記録すると、重さの伸びと運動した量がここに表示されます。</p><a class="main" href="#home">トレーニングを始める</a></div>`;
   }
   const g = graphData();
   const tot = g.ws.reduce((a, w) => { const t = workoutTotals(w, kindOf); return { sets: a.sets + t.sets, volume: a.volume + t.volume }; }, { sets: 0, volume: 0 });
@@ -291,7 +358,7 @@ function graphView() {
     ${seg('period', PERIODS, ui.period, '期間')}
     <div class="tiles"><div><small>日数</small><b>${new Set(g.ws.map((w) => w.date)).size}<i>日</i></b></div>
       <div><small>セット数</small><b>${fmt(tot.sets)}</b></div>
-      <div><small>総負荷量</small><b>${tot.volume >= 10000 ? `${fmt(tot.volume / 1000)}<i>t</i>` : `${fmt(tot.volume, 0)}<i>kg</i>`}</b></div></div>
+      <div><small>合計重量</small><b>${tot.volume >= 10000 ? `${fmt(tot.volume / 1000)}<i>t</i>` : `${fmt(tot.volume, 0)}<i>kg</i>`}</b></div></div>
     <section class="card"><h2>種目の伸び</h2>
       <label class="sr" for="gEx">種目</label><select id="gEx">${PARTS.map((p) => {
         const list = g.used.filter((e) => e.part === p);
@@ -300,13 +367,14 @@ function graphView() {
       ${seg('metric', g.metrics.map((m) => [m.id, m.name]), g.metric.id, '指標')}
       ${best ? `<p class="find">最高 <b>${fmt(best.v)}${g.metric.unit}</b>(${md(best.d)})${diff !== null ? `、期間の最初から <b>${diff > 0 ? '+' : ''}${fmt(diff)}${g.metric.unit}</b>` : ''}</p>
       <div class="chart" id="lineChart"></div>
-      ${g.metric.id === 'rm' ? '<p class="note">推定1RMは「重量 ×(1 + 回数 ÷ 30)」で計算した、1回だけ挙げられる重量の目安です。</p>' : ''}
+      ${g.series.length === 1 ? '<p class="note">次に同じ種目を記録すると、線でつながって伸びが分かります。</p>' : ''}
+      ${g.metric.help ? `<p class="note">${g.metric.help}</p>` : ''}
       ${table(['日付', `${g.metric.name}(${g.metric.unit})`], [...g.series].reverse().map((p) => [p.d.replaceAll('-', '/'), fmt(p.v)]))}`
       : '<p class="empty">この期間の記録はありません。</p>'}</section>
     <section class="card"><h2>${g.unit === 'week' ? '週' : '月'}ごとの合計</h2>
       ${seg('total', TOTALS, ui.total, '集計する値')}
       ${g.bars.some((b) => b[ui.total] > 0) ? `<div class="chart" id="barChart"></div>
-      ${table([g.unit === 'week' ? '週' : '月', `${ui.total === 'volume' ? '総負荷量' : 'セット数'}(${u})`], [...g.bars].reverse().map((b) => [bucketText(b.d, g.unit), fmt(b[ui.total], 0)]))}`
+      ${table([g.unit === 'week' ? '週' : '月', `${ui.total === 'volume' ? '合計重量' : 'セット数'}(${u})`], [...g.bars].reverse().map((b) => [bucketText(b.d, g.unit), fmt(b[ui.total], 0)]))}`
       : `<p class="empty">この期間に${ui.total === 'volume' ? '重量を使った' : ''}記録はありません。</p>`}</section></div>`;
 }
 
@@ -325,7 +393,7 @@ function drawCharts() {
   if (bars) {
     const u = ui.total === 'volume' ? 'kg' : 'セット';
     drawChart(bars, g.bars.map((b) => ({ d: b.d, v: b[ui.total] })), {
-      type: 'bar', label: `${g.unit === 'week' ? '週' : '月'}ごとの${ui.total === 'volume' ? '総負荷量' : 'セット数'}`,
+      type: 'bar', label: `${g.unit === 'week' ? '週' : '月'}ごとの${ui.total === 'volume' ? '合計重量' : 'セット数'}`,
       value: (v) => fmt(v, 0) + u, tick: (v) => fmt(v),
       date: (d) => bucketText(d, g.unit),
       axisDate: (d) => (g.unit === 'week' ? md(d) : long ? d.slice(2, 7).replace('-', '/') : `${+d.slice(5, 7)}月`),
@@ -400,8 +468,8 @@ function listExercises(q) {
   const key = (s) => s.normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 96));
   const hit = db().exercises.filter((e) => !e.hidden && key(e.name).includes(key(q.trim())));
   $('#exList').innerHTML = PARTS.map((p) => {
-    const es = hit.filter((e) => e.part === p);
-    return es.length ? `<h3 class="part">${p}</h3><ul class="list">${es.map((e) => `<li class="with"><button class="row" data-act="pick" data-id="${esc(e.id)}"><span><b>${esc(e.name)}</b></span></button>${guideBtn(e.id)}</li>`).join('')}</ul>` : '';
+    const es = easyFirst(hit.filter((e) => e.part === p));
+    return es.length ? `<h3 class="part">${p}</h3><ul class="list">${es.map((e) => `<li class="with">${figBtn(e.id)}<button class="row" data-act="pick" data-id="${esc(e.id)}"><span><b>${esc(e.name)}</b>${subText(e.id)}</span><i class="plus">追加</i></button></li>`).join('')}</ul>` : '';
   }).join('') || '<p class="empty">見つかりませんでした。下のボタンから作れます。</p>';
 }
 function openExForm(id) {
@@ -418,28 +486,31 @@ function openExForm(id) {
 }
 
 // ---- 種目のやり方 ----
-const guideBtn = (id) => `<button class="how" data-act="guide" data-id="${esc(id)}" aria-label="${esc(ex(id)?.name)}のやり方">やり方</button>`;
+const figBtn = (id) => `<button class="figbtn" data-act="guide" data-id="${esc(id)}" aria-label="${esc(ex(id)?.name)}のやり方">${thumbBox(id)}<span>やり方</span></button>`;
+const subText = (id) => (GUIDE[id] ? `<small>${isEasy(id) ? '<em class="easy">初心者向け</em>' : ''}${gearOf(id).name}・${GUIDE[id].m}</small>` : '');
+const easyFirst = (list) => [...list].sort((a, b) => isEasy(b.id) - isEasy(a.id));
 function guidesView() {
-  const list = db().exercises.filter((e) => !e.hidden);
+  const list = easyFirst(db().exercises.filter((e) => !e.hidden));
   return `${top('種目のやり方', backBtn('menus'))}<div class="pad">
     <section class="card"><h2>はじめる前に</h2><ul class="dots">${BASICS.map((t) => `<li>${t}</li>`).join('')}</ul></section>
     ${PARTS.map((p) => {
       const es = list.filter((e) => e.part === p);
-      return es.length ? `<h3 class="part">${p}</h3><ul class="list">${es.map((e) => `<li><button class="row" data-act="guide" data-id="${esc(e.id)}"><span><b>${esc(e.name)}</b>${GUIDE[e.id] ? `<small>${GUIDE[e.id].m}</small>` : ''}</span>${icon('next')}</button></li>`).join('')}</ul>` : '';
+      return es.length ? `<h3 class="part">${p}</h3><ul class="list">${es.map((e) => `<li><button class="row" data-act="guide" data-id="${esc(e.id)}">${thumbBox(e.id)}<span><b>${esc(e.name)}</b>${subText(e.id)}</span>${icon('next')}</button></li>`).join('')}</ul>` : '';
     }).join('')}</div>`;
 }
 function openGuide(id) {
-  const e = ex(id), g = GUIDE[id];
+  const g = GUIDE[id], e = ex(id) ?? { name: g.name, note: '' }, gear = gearOf(id);
   const items = (tag, cls, list) => `<${tag} class="${cls}">${list.map((t) => `<li>${t}</li>`).join('')}</${tag}>`;
   guide.innerHTML = `<header class="top"><h1>${esc(e.name)}</h1>${iconBtn('closeGuide', 'close', '閉じる')}</header>
-    <div class="pad">${g ? `<p class="muscle"><small>主に使う筋肉</small><b>${g.m}</b></p>
+    <div class="pad">${g ? `${figure(id)}<dl class="facts"><div><dt>主に使う筋肉</dt><dd>${g.m}</dd></div><div><dt>道具</dt><dd>${gear.name}</dd></div></dl>
+      ${ex(id)?.kind === 'weight' ? `<section class="card"><h2>重さの目安</h2><p>${gear.first} ${gear.rule}</p></section>` : ''}
       <section class="card"><h2>手順</h2>${items('ol', 'steps', g.s)}</section>
       <section class="card"><h2>コツ</h2>${items('ul', 'dots', g.t)}</section>
       <section class="card"><h2>注意</h2>${items('ul', 'dots', g.c)}</section>`
       : e.note ? '' : '<p class="empty">自分で作った種目のやり方は、下のボタンからメモに書いておけます。</p>'}
     ${e.note ? `<section class="card"><h2>自分のメモ</h2><p class="own">${esc(e.note)}</p></section>` : ''}
     <a class="line" target="_blank" rel="noopener noreferrer" href="https://www.youtube.com/results?search_query=${encodeURIComponent(e.name + ' やり方')}">YouTubeで動画を探す</a>
-    <button class="line" data-act="noteEx" data-id="${esc(id)}">${e.note ? 'メモを編集' : '自分のメモを書く'}</button></div>`;
+    ${ex(id) ? `<button class="line" data-act="noteEx" data-id="${esc(id)}">${e.note ? 'メモを編集' : '自分のメモを書く'}</button>` : ''}</div>`;
   if (!guide.open) guide.showModal();
   guide.scrollTop = 0;
 }
@@ -450,6 +521,9 @@ const menuOf = (d) => db().menus.find((m) => m.id === d.menu);
 const redraw = () => { commit(); render(); };
 
 const acts = {
+  welcome(d) { addTemplate(d.t); redraw(); toast('メニューを用意しました。図を押すとやり方が見られます'); },
+  skipWelcome() { db().welcomed = true; acts.newMenu(); },
+  addTemplate(d) { addTemplate(d.t); redraw(); toast('メニューに追加しました'); },
   start: (d) => start(d.menu ? menuOf(d) : null),
   step(d) {
     const s = entry(d).sets[d.s], by = d.k === 'w' ? db().step : kindOf(entry(d).exId) === 'time' ? 5 : 1;
@@ -461,7 +535,14 @@ const acts = {
     const s = entry(d).sets[d.s], k = kindOf(entry(d).exId);
     if (!s.done && !validSet(s, k)) return toast(k === 'weight' && s.w === null ? '重量を入力してください' : k === 'time' ? '時間を入力してください' : '回数を入力してください');
     s.done = !s.done;
+    // まだ重さを入れていない残りのセットには、同じ重さを入れておく
+    if (s.done && k === 'weight') for (const x of entry(d).sets) if (!x.done) x.w ??= s.w;
     redraw();
+    // 慣れるまでは、次に何をするかを知らせる
+    const a = db().active;
+    if (s.done && !a.editId && db().workouts.length < 5) {
+      toast(a.entries.some((e) => e.sets.some((x) => !x.done)) ? 'いいですね。1〜2分休んで次のセットへ' : '全部終わりました。下のボタンで保存しましょう');
+    }
   },
   addSet(d) { const ss = entry(d).sets, l = ss.at(-1); ss.push({ w: l?.w ?? null, r: l?.r ?? null }); redraw(); },
   delSet(d) {
@@ -604,7 +685,7 @@ document.addEventListener('submit', (e) => {
 
 // ---- 画面の切り替え ----
 const TABS = [['home', '記録'], ['menus', 'メニュー'], ['calendar', 'カレンダー'], ['graph', 'グラフ']];
-const VIEWS = { home: homeView, workout: workoutView, menus: menusView, menu: menuView, calendar: calendarView, graph: graphView, settings: settingsView, guides: guidesView };
+const VIEWS = { home: homeView, workout: workoutView, menus: menusView, menu: menuView, calendar: calendarView, graph: graphView, settings: settingsView, guides: guidesView, templates: templatesView, help: helpView, done: doneView };
 function route() {
   const [name, arg = ''] = location.hash.slice(1).split('/');
   return Object.hasOwn(VIEWS, name) ? [name, decodeURIComponent(arg)] : ['home', ''];
@@ -614,7 +695,7 @@ function render() {
   const focus = document.activeElement?.id;
   view.innerHTML = VIEWS[name](arg);
   view.dataset.view = name;
-  const tab = { workout: 'home', settings: 'home', menu: 'menus', guides: 'menus' }[name] ?? name;
+  const tab = { workout: 'home', settings: 'home', menu: 'menus', guides: 'menus', templates: 'menus', help: 'home', done: 'home' }[name] ?? name;
   $('#tabs').innerHTML = TABS.map(([id, t]) => `<a href="#${id}" ${id === tab ? 'aria-current="page"' : ''}>${icon(id)}<span>${t}</span></a>`).join('');
   if (name === 'graph') drawCharts();
   const el = focus && document.getElementById(focus);
