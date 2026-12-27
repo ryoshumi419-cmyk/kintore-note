@@ -1,13 +1,13 @@
 // 画面の描画と操作
 import {
   PARTS, PART_SHORT, KINDS, STEPS, METRICS, newId, ymd, parseYmd, addDays, addMonths, weekStart, isYmd,
-  num, fmt, validSet, setScore, setText, byDate, previousEntry, bestScore, goalOf, advice, recommend, needBackup, RESTS,
+  num, fmt, validSet, setScore, setText, byDate, previousEntry, bestScore, goalOf, advice, recommend, needBackup, nextWeight, FEELS, RESTS,
   exerciseSeries, workoutTotals, buckets, normalize,
 } from './core.js';
 import { store, load, save, onExternalChange } from './store.js';
 import { drawChart } from './chart.js';
-import { BASICS, GUIDE, TEMPLATES, HOWTO, FAQ, WORDS, GEAR, gearOf, isEasy, isSimilar } from './guide.js';
-import { figure, thumb } from './figures.js';
+import { BASICS, GUIDE, TEMPLATES, HOWTO, FAQ, WORDS, GEAR, gearOf, isEasy, isSimilar, SETUP, GYM } from './guide.js';
+import { figure, thumb, pinFigure } from './figures.js';
 import { initRest, startRest, addRest, stopRest } from './timer.js';
 
 const $ = (s, root = document) => root.querySelector(s);
@@ -35,6 +35,11 @@ const dateText = (s, year = false) => {
 const md = (s) => { const d = parseYmd(s); return `${d.getMonth() + 1}/${d.getDate()}`; };
 
 let toastTimer;
+function hideToast() {
+  const t = $('#toast');
+  t.classList.remove('show');
+  if (t.showPopover && t.matches(':popover-open')) t.hidePopover();
+}
 function toast(msg) {
   // popover に対応していれば、開いているダイアログより手前に出す
   const t = $('#toast');
@@ -45,10 +50,7 @@ function toast(msg) {
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    t.classList.remove('show');
-    if (t.showPopover && t.matches(':popover-open')) t.hidePopover();
-  }, 3200);
+  toastTimer = setTimeout(hideToast, 3200);
 }
 function commit() {
   if (!save()) toast('保存できませんでした。端末の空き容量を確認してください');
@@ -130,6 +132,7 @@ function homeView() {
       <ul class="mini">${next.items.map((i) => `<li><button data-act="guide" data-id="${esc(i.exId)}">${thumbBox(i.exId)}<span><b>${esc(ex(i.exId)?.name)}</b><small>${i.sets}セット</small></span></button></li>`).join('')}</ul>
       ${wait ? '<p class="note">今日か昨日に使った部位が含まれています。</p>' : ''}
       ${a ? '' : `<button class="${wait ? 'line' : 'main'}" data-act="start" data-menu="${esc(next.id)}">${wait ? '休まずに今日はじめる' : 'はじめる'}</button>`}<p class="note">約${minutes(next)}分</p></section>` : ''}
+    ${!choose && !a && db().workouts.length < 5 && next?.items.some((i) => SETUP[i.exId]) ? `<ul class="list"><li><a class="row" href="#gym"><span><b>はじめてジムに行く人へ</b><small>持ち物、当日の流れ、マシンの使い方</small></span>${icon('next')}</a></li></ul>` : ''}
     ${choose || a ? '' : `<h2>${next ? 'ほかのメニュー' : 'メニューを選んで開始'}</h2>
     <ul class="list">${rest.map((m) => `<li><button class="row" data-act="start" data-menu="${esc(m.id)}">
       <span><b>${esc(m.name || '名前なし')}</b><small>${m.items.map((i) => esc(ex(i.exId)?.name)).join('、') || '種目が未登録です'}</small></span>${icon('next')}</button></li>`).join('')}
@@ -160,10 +163,22 @@ function addTemplate(id) {
   db().welcomed = true;
 }
 
+function gymView() {
+  const ul = (l) => `<ul class="dots">${l.map((t) => `<li>${t}</li>`).join('')}</ul>`;
+  return `${top('はじめてのジム', backBtn('home'))}<div class="pad">
+    <section class="card"><h2>当日の流れ</h2><ol class="steps">${GYM.flow.map(([a, b]) => `<li><span><b>${a}</b><small>${b}</small></span></li>`).join('')}</ol></section>
+    <section class="card"><h2>持ち物</h2>${ul(GYM.bring)}</section>
+    <section class="card"><h2>マシンの使い方</h2>${pinFigure()}${ul(GYM.machine)}</section>
+    <section class="card"><h2>困ったときの聞き方</h2>${ul(GYM.ask)}</section>
+    <section class="card"><h2>みんなで使うために</h2>${ul(GYM.manner)}</section>
+    <a class="main" href="#home">ホームへ</a><a class="line" href="#help">アプリの使い方</a></div>`;
+}
+
 function helpView() {
   return `${top('使い方', backBtn('home'))}<div class="pad">
     <section class="card"><h2>記録の流れ</h2><ol class="steps">${HOWTO.map(([a, b]) => `<li><span><b>${a}</b><small>${b}</small></span></li>`).join('')}</ol></section>
     <section class="card"><h2>けがを防ぐために</h2><ul class="dots">${BASICS.map((t) => `<li>${t}</li>`).join('')}</ul></section>
+    <a class="line" href="#gym">はじめてジムに行くとき</a>
     <h2>よくある質問</h2><div class="card qa">${FAQ.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join('')}</div>
     <h2>用語</h2><dl class="card words">${WORDS.map(([w, t]) => `<div><dt>${w}</dt><dd>${t}</dd></div>`).join('')}</dl>
     <a class="line" href="#guides">種目のやり方を見る</a></div>`;
@@ -180,7 +195,7 @@ function doneView() {
   return `${top('おつかれさまでした')}<div class="pad">
     <div class="tiles"><div><small>セット</small><b>${t.sets}</b></div>${t.volume ? `<div><small>合計重量</small><b>${fmt(t.volume, 0)}<i>kg</i></b></div>` : ''}<div><small>これまで</small><b>${days}<i>日</i></b></div></div>
     ${pr.length ? `<section class="card"><h2>自己ベスト更新</h2><ul class="dots">${pr.map((e) => `<li>${esc(ex(e.exId).name)}</li>`).join('')}</ul></section>` : ''}
-    <section class="card"><h2>このあと</h2><ul class="dots"><li>使った部位は1〜2日休ませましょう。</li><li>次に同じ種目をするときは、今日の重さと回数が最初から入ります。</li></ul></section>
+    <section class="card"><h2>このあと</h2><ul class="dots"><li>水分をとり、使った部位をゆっくり伸ばしましょう。</li><li>使った部位は1〜2日休ませましょう。</li><li>次に同じ種目をするときは、今日の重さと回数が最初から入ります。</li></ul></section>
     ${workoutCard(w)}
     <a class="main" href="#home">ホームへ</a><a class="line" href="#calendar">カレンダーで見る</a></div>`;
 }
@@ -211,6 +226,7 @@ function start(menu, date = ymd()) {
   }
   db().active = {
     id: newId(), editId: null, date, at: Date.now(), name: menu?.name ?? '', menuId: menu?.id ?? '', memo: '', restUntil: 0,
+    step: Boolean(menu?.items.length) && db().mode === 'step' && date === ymd(), warm: false, cur: 0,
     entries: (menu?.items ?? []).map((i) => ({ exId: i.exId, sets: makeSets(i.exId, i.sets, date) })),
   };
   commit();
@@ -227,10 +243,12 @@ function workoutView() {
   if (!a) {
     return `${top('記録', backBtn('home'))}<div class="pad"><p class="empty">記録中のトレーニングはありません。</p><a class="main" href="#home">ホームへ</a></div>`;
   }
+  if (a.step && a.entries.length) return stepView(a);
   const all = a.entries.flatMap((e) => e.sets), fin = all.filter((s) => s.done).length;
   return `${top(a.editId ? '記録を編集' : 'トレーニング', backBtn('home'), `<span class="prog">${fin} / ${all.length} セット</span>`)}
   <div class="pad">
     ${!a.editId && !db().workouts.length ? `<section class="card tipcard"><h2>記録のしかた</h2><ol class="steps"><li><span>図を押して、やり方を確かめる</span></li><li><span>重さと回数を入れる。回数は10回が目安</span></li><li><span>1セット終わったら ✓ を押し、1〜2分休む</span></li></ol></section>` : ''}
+    ${!a.editId && a.entries.length ? '<button class="line" data-act="mode" data-v="step">案内を見ながら1種目ずつ進める</button>' : ''}
     <div class="two"><label>名前<input id="wName" data-w="name" value="${esc(a.name)}" maxlength="60" placeholder="例: 胸の日"></label>
       <label>日付<input id="wDate" data-w="date" type="date" value="${a.date}" max="${ymd()}"></label></div>
     ${a.entries.map((e, ei) => {
@@ -238,7 +256,7 @@ function workoutView() {
       const prev = previousEntry(db().workouts, e.exId, a.date, a.editId);
       const best = bestScore(db().workouts, e.exId, k, a.date, a.editId);
       const unit = k === 'time' ? '秒' : '回', gear = k === 'weight' ? gearOf(e.exId) : null;
-      const tip = prev ? advice(prev.sets, k, stepOf(e.exId), prev.plan) : gear?.first || (k === 'weight' ? '軽い重さから始めます。' : `まずは${goalOf(k)}${unit}が目安です。できる範囲で大丈夫です。`);
+      const tip = tipOf(e.exId, prev);
       return `<section class="card ex"><header>${figBtn(e.exId)}<div><h3>${esc(x.name)}</h3>
         <small>${prev ? `前回 ${md(prev.workout.date)}: ${prev.sets.map((s) => `<span>${setText(s, k)}</span>`).join(' ')}` : 'はじめての種目です'}</small></div>
         ${iconBtn('delEntry', 'close', x.name + 'を外す', `data-e="${ei}"`)}</header>
@@ -259,6 +277,77 @@ function workoutView() {
   </div>`;
 }
 
+const tipOf = (id, prev) => {
+  const k = kindOf(id);
+  if (prev) return advice(prev.sets, k, stepOf(id), prev.plan);
+  return k === 'weight' ? gearOf(id)?.first || '軽い重さから始めます。' : `まずは${goalOf(k)}${k === 'time' ? '秒' : '回'}が目安です。できる範囲で大丈夫です。`;
+};
+
+// 1種目ずつ案内する画面: 準備運動 → 探す・合わせる → セット → 感想と休憩 → 次の種目
+const firstOpen = (e) => e.sets.findIndex((s) => !s.done);
+function stepView(a) {
+  const n = a.entries.length, all = a.entries.flatMap((e) => e.sets), fin = all.filter((s) => s.done).length;
+  const head = (right) => `${top(esc(a.name || 'トレーニング'), backBtn('home'), `<span class="prog">${right}</span>`)}
+    <div class="bar"><i style="width:${(fin / all.length) * 100}%"></i></div>`;
+  const list = '<button class="text" data-act="mode" data-v="list">全部の種目を一覧で見る</button>';
+  if (!a.warm && !fin) {
+    return `${head(`${n}種目`)}<div class="pad"><section class="card"><h2>まずは準備運動</h2>
+      <p>5分ほど、会話ができるくらいの楽な速さで体を温めます。</p><ul class="dots"><li>ジム: ランニングマシンで歩くか、自転車をこぐ</li><li>自宅: その場で足踏みをして、肩を大きく回す</li></ul></section>
+      <button class="main big" data-act="warm">準備できた</button>
+      <h2>今日やること</h2><ol class="card steps plan">${a.entries.map((e) => `<li><span><b>${esc(ex(e.exId).name)}</b><small>${e.sets.length}セット</small></span></li>`).join('')}</ol>${list}</div>`;
+  }
+  if (fin === all.length) {
+    return `${head('完了')}<div class="pad"><section class="card"><h2>全部終わりました</h2><p>下のボタンで保存しましょう。</p></section>${feelCard(a)}
+      <label>メモ<textarea id="wMemo" data-w="memo" rows="2" maxlength="1000" placeholder="座席の番号や、体調など">${esc(a.memo)}</textarea></label>
+      <button class="main big" data-act="finish">終了して保存</button>${list}</div>`;
+  }
+  const ei = Math.min(a.cur, n - 1), e = a.entries[ei], x = ex(e.exId), k = x.kind, si = firstOpen(e);
+  const prev = previousEntry(db().workouts, e.exId, a.date), gear = gearOf(e.exId), set = SETUP[e.exId];
+  const doneSets = e.sets.filter((s) => s.done);
+  const doneList = doneSets.length ? `<p class="log">${doneSets.map((s, i) => `<span>${i + 1}セット目 ${setText(s, k)}</span>`).join('')}<button class="sub" data-act="undo" data-e="${ei}">1つ取り消す</button></p>` : '';
+  const title = `<h2 class="exname">${esc(x.name)}</h2>`;
+  if (si < 0) {
+    const ni = nextOpen(a, ei);
+    return `${head(`${ei + 1} / ${n} 種目`)}<div class="pad">${feelCard(a)}<section class="card">${title}<p>この種目は終わりです。</p>${doneList}</section>
+      <button class="main big" data-act="goto" data-e="${ni}">次の種目へ: ${esc(ex(a.entries[ni].exId).name)}</button>${list}</div>`;
+  }
+  const s = e.sets[si], find = set?.f ?? gear?.find, unit = k === 'time' ? '秒' : '回';
+  const prep = [
+    find && [gear.name === 'マシン' ? 'マシンを探す' : '場所と道具', find],
+    set && ['座席や位置を合わせる', set.a],
+    x.note && ['自分のメモ', esc(x.note)],
+    [k === 'weight' ? '重さを決める' : '目安', `${tipOf(e.exId, prev)}${k === 'weight' && gear?.rule ? ` ${gear.rule}` : ''}`],
+  ].filter(Boolean);
+  // 1セット目は探し方と図を先に、2セット目からは入力を先に出す
+  const how = `<section class="card now">${si === 0 ? title : '<h2>動きの確認</h2>'}${figure(e.exId).replace('class="figs"', 'class="figs flat"')}
+      <button class="line" data-act="guide" data-id="${esc(e.exId)}">手順と注意を見る</button>
+      ${si === 0 ? `<ol class="steps">${prep.map(([t, b]) => `<li><span><b>${t}</b><small>${b}</small></span></li>`).join('')}</ol>` : doneList}</section>`;
+  const box = `<section class="card setbox">${si === 0 ? '' : title}<h2>${si + 1}セット目 <small>全${e.sets.length}セット</small></h2>
+      ${k === 'weight' ? `<div class="big-field"><span>重さ kg</span>${field(ei, si, 'w', s.w, '重量')}</div>
+        ${s.w === null && gear?.quick ? `<div class="chips">${gear.quick.map((q) => `<button data-act="quick" data-e="${ei}" data-s="${si}" data-v="${q}">${q}kg</button>`).join('')}</div>` : ''}` : ''}
+      <div class="big-field"><span>${k === 'time' ? '時間 秒' : '回数'}</span>${field(ei, si, 'r', s.r, k === 'time' ? '時間' : '回数')}</div>
+      <p class="note">${k === 'time' ? '姿勢が崩れたら、そこで終わりにします。' : 'ゆっくり動かします。できた回数に直してから押してください。'}</p>
+      <button class="main big" id="done-${ei}-${si}" data-act="done" data-e="${ei}" data-s="${si}">${si + 1}セット目が終わった</button></section>`;
+  return `${head(`${ei + 1} / ${n} 種目`)}<div class="pad">${feelCard(a)}
+    ${si === 0 ? how + box : box + how}
+    <div class="btns wide"><button class="sub" data-act="swap" data-e="${ei}">${set ? 'マシンが空いていない' : '代わりの種目'}</button>${nextOpen(a, ei) !== ei ? `<button class="sub" data-act="later" data-e="${ei}">あとに回す</button>` : ''}</div>
+    ${list}</div>`;
+}
+// まだ終わっていない次の種目(後ろを先に探し、なければ前に戻る)
+function nextOpen(a, ei) {
+  const n = a.entries.length;
+  for (let i = 1; i <= n; i++) if (firstOpen(a.entries[(ei + i) % n]) >= 0) return (ei + i) % n;
+  return ei;
+}
+// 直前に終えたセットの重さの感想を聞く
+function feelCard(a) {
+  const e = a.entries[a.last?.[0]], s = e?.sets[a.last[1]];
+  if (!s?.done || kindOf(e.exId) !== 'weight') return '';
+  if (s.f) return '';
+  return `<section class="card feel"><h2>${fmt(s.w, 2)}kgはどうでしたか?</h2><div class="pick3">${Object.entries(FEELS).map(([f, t]) =>
+    `<button data-act="feel" data-f="${f}">${t}</button>`).join('')}</div><p class="note">「あと2〜3回できそう」なら、ちょうどいい重さです。</p></section>`;
+}
+
 function finish() {
   const a = db().active;
   const has = (s) => s.done && validSet(s, kindOf(a.entries.find((e) => e.sets.includes(s)).exId));
@@ -269,7 +358,7 @@ function finish() {
   const w = {
     id: a.editId || a.id, date: a.date, at: a.at, name: a.name.trim(), memo: a.memo.trim(), menuId: a.menuId ?? '',
     // 予定していたセット数も残し、次回の案内に使う
-    entries: a.entries.map((e) => ({ exId: e.exId, plan: a.editId ? e.plan || e.sets.length : Math.max(e.plan || 0, e.sets.length), sets: e.sets.filter(has).map(({ w, r }) => ({ w: kindOf(e.exId) === 'weight' ? w : null, r })) }))
+    entries: a.entries.map((e) => ({ exId: e.exId, plan: a.editId ? e.plan || e.sets.length : Math.max(e.plan || 0, e.sets.length), sets: e.sets.filter(has).map(({ w, r, f }) => ({ w: kindOf(e.exId) === 'weight' ? w : null, r, ...(f ? { f } : {}) })) }))
       .filter((e) => e.sets.length),
   };
   db().workouts = [...db().workouts.filter((x) => x.id !== w.id), w].sort(byDate);
@@ -520,6 +609,7 @@ function swap(ei, id) {
     now.plan = Math.max(now.plan || 0, now.sets.length);
     now.sets = done;
     a.entries.splice(ei + 1, 0, next);
+    if (a.step) a.cur = ei + 1;
   } else a.entries[ei] = next;
   redraw();
   toast(`${ex(id).name}に入れ替えました`);
@@ -575,6 +665,7 @@ function openGuide(id) {
   guide.innerHTML = `<header class="top"><h1>${esc(e.name)}</h1>${iconBtn('closeGuide', 'close', '閉じる')}</header>
     <div class="pad">${g ? `${figure(id)}<dl class="facts"><div><dt>主に使う筋肉</dt><dd>${g.m}</dd></div><div><dt>道具</dt><dd>${gear.name}</dd></div></dl>
       ${ex(id)?.kind === 'weight' ? `<section class="card"><h2>重さの目安</h2><p>${gear.first} ${gear.rule}</p></section>` : ''}
+      ${SETUP[id] ? `<section class="card"><h2>マシンの探し方と合わせ方</h2><p>${SETUP[id].f}</p><p>${SETUP[id].a}</p></section>` : ''}
       <section class="card"><h2>手順</h2>${items('ol', 'steps', g.s)}</section>
       <section class="card"><h2>コツ</h2>${items('ul', 'dots', g.t)}</section>
       <section class="card"><h2>注意</h2>${items('ul', 'dots', g.c)}</section>`
@@ -604,8 +695,10 @@ const acts = {
   },
   done(d) {
     const s = entry(d).sets[d.s], k = kindOf(entry(d).exId);
-    if (!s.done && !validSet(s, k)) return toast(k === 'weight' && s.w === null ? '重量を入力してください' : k === 'time' ? '時間を入力してください' : '回数を入力してください');
+    if (!s.done && !validSet(s, k)) return toast(k === 'weight' && s.w === null ? '重さを入れてください' : k === 'time' ? '時間を入力してください' : '回数を入力してください');
     s.done = !s.done;
+    delete s.f;
+    if (db().active.step && s.done) { db().active.last = [+d.e, +d.s]; scrollTo(0, 0); }
     // まだ重さを入れていない残りのセットには、同じ重さを入れておく
     if (s.done && k === 'weight') for (const x of entry(d).sets) if (!x.done) x.w ??= s.w;
     redraw();
@@ -615,7 +708,7 @@ const acts = {
     const more = a.entries.some((e) => e.sets.some((x) => !x.done));
     if (s.done && more && db().rest) return startRest(db().rest);
     stopRest();
-    if (s.done && db().workouts.length < 5) toast(more ? 'いいですね。1〜2分休んで次のセットへ' : '全部終わりました。下のボタンで保存しましょう');
+    if (s.done && !(a.step && !more) && db().workouts.length < 5) toast(more ? 'いいですね。1〜2分休んで次のセットへ' : '全部終わりました。下のボタンで保存しましょう');
   },
   addSet(d) { const ss = entry(d).sets, l = ss.at(-1); ss.push({ w: l?.w ?? null, r: l?.r ?? null }); redraw(); },
   delSet(d) {
@@ -628,6 +721,28 @@ const acts = {
     if (entry(d).sets.some((s) => s.done) && !confirm('この種目には完了済みのセットがあります。外しますか?')) return;
     db().active.entries.splice(d.e, 1);
     redraw();
+  },
+  mode(d) { db().mode = d.v; db().active.step = d.v === 'step'; if (d.v === 'step') db().active.cur = nextOpen(db().active, -1); redraw(); scrollTo(0, 0); },
+  warm() { db().active.warm = true; redraw(); scrollTo(0, 0); },
+  goto(d) { db().active.cur = +d.e; db().active.last = null; redraw(); scrollTo(0, 0); },
+  quick(d) { entry(d).sets[d.s].w = +d.v; redraw(); },
+  feel(d) {
+    const a = db().active, e = a.entries[a.last[0]], s = e.sets[a.last[1]], w = nextWeight(s.w, d.f, stepOf(e.exId));
+    s.f = d.f;
+    const left = e.sets.filter((x) => !x.done);
+    for (const x of left) x.w = w;
+    redraw();
+    toast(!left.length ? '次回の案内に使います' : w === s.w ? 'このままの重さで続けましょう' : `次のセットを${fmt(w, 2)}kgにしました`);
+  },
+  undo(d) { const s = entry(d).sets.findLast((x) => x.done); delete s.done; delete s.f; db().active.last = null; stopRest(); redraw(); },
+  later(d) {
+    const a = db().active, [e] = a.entries.splice(d.e, 1);
+    a.entries.push(e);
+    a.last = null;
+    a.cur = nextOpen(a, +d.e - 1);
+    redraw();
+    scrollTo(0, 0);
+    toast(`${ex(e.exId).name}は最後に回しました`);
   },
   swap: (d) => openSwap(+d.e),
   swapTo(d) { picker.close(); swap(+d.e, d.id); },
@@ -718,6 +833,7 @@ const acts = {
 };
 
 document.addEventListener('click', (e) => {
+  hideToast(); // 次の操作をしたら、前のお知らせは消す
   const b = e.target.closest('[data-act]');
   if (b) acts[b.dataset.act](b.dataset);
   else if (e.target === picker || e.target === guide) e.target.close();
@@ -774,7 +890,7 @@ document.addEventListener('submit', (e) => {
 
 // ---- 画面の切り替え ----
 const TABS = [['home', '記録'], ['menus', 'メニュー'], ['calendar', 'カレンダー'], ['graph', 'グラフ']];
-const VIEWS = { home: homeView, workout: workoutView, menus: menusView, menu: menuView, calendar: calendarView, graph: graphView, settings: settingsView, guides: guidesView, templates: templatesView, help: helpView, done: doneView };
+const VIEWS = { home: homeView, workout: workoutView, menus: menusView, menu: menuView, calendar: calendarView, graph: graphView, settings: settingsView, guides: guidesView, templates: templatesView, help: helpView, done: doneView, gym: gymView };
 function route() {
   const [name, arg = ''] = location.hash.slice(1).split('/');
   return Object.hasOwn(VIEWS, name) ? [name, decodeURIComponent(arg)] : ['home', ''];
@@ -784,7 +900,7 @@ function render() {
   const focus = document.activeElement?.id;
   view.innerHTML = VIEWS[name](arg);
   view.dataset.view = name;
-  const tab = { workout: 'home', settings: 'home', menu: 'menus', guides: 'menus', templates: 'menus', help: 'home', done: 'home' }[name] ?? name;
+  const tab = { workout: 'home', settings: 'home', menu: 'menus', guides: 'menus', templates: 'menus', help: 'home', done: 'home', gym: 'home' }[name] ?? name;
   $('#tabs').innerHTML = TABS.map(([id, t]) => `<a href="#${id}" ${id === tab ? 'aria-current="page"' : ''}>${icon(id)}<span>${t}</span></a>`).join('');
   if (name === 'graph') drawCharts();
   const el = focus && document.getElementById(focus);

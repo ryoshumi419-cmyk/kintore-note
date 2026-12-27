@@ -285,3 +285,39 @@ body.resting { padding-bottom: calc(144px + env(safe-area-inset-bottom)); }
 .card > p + .btns { margin-top: 12px; }
 .ex .btns { gap: 6px; }
 .ex .btns .sub { flex: 1 1 auto; padding-inline: 6px; white-space: nowrap; }
+
+/* 1種目ずつの案内 */
+.bar { max-width: 608px; height: 6px; margin: 0 16px 10px; border-radius: 3px; background: var(--fill); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--red); border-radius: 3px; }
+@media (min-width: 640px) { .bar { margin-inline: auto; } }
+.main.big { min-height: 60px; font-size: 18px; width: 100%; }
+.exname { font-size: 24px; line-height: 1.3; }
+.now .line { width: 100%; margin-block: 8px 14px; }
+.figs.flat figure { padding: 0; background: none; }
+.figs.flat .fig { max-width: 150px; margin: auto; }
+.setbox h2 { font-size: 20px; }
+.setbox .main { margin-top: 10px; }
+.big-field { display: grid; grid-template-columns: 4.5em 1fr; align-items: center; gap: 8px; margin-bottom: 8px; }
+.big-field > span { font-weight: 600; }
+.big-field .step::before { content: none; }
+.big-field .step button { width: 60px; height: 56px; font-size: 26px; }
+.big-field .step input { font-size: 26px; min-height: 56px; }
+.setbox .chips { margin-bottom: 10px; }
+.log { display: grid; gap: 4px; font-variant-numeric: tabular-nums; }
+.log .sub { justify-self: start; margin-top: 6px; }
+.pick3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
+.pick3 button { min-height: 56px; border-radius: 12px; background: var(--fill); font-weight: 600; font-size: 15px; padding: 4px; }
+.feel { outline: 2px solid var(--red); }
+.card p + p { margin-top: 8px; }
+.plan { margin: 0; }
+.pin { display: block; width: min(100%, 300px); margin: 4px auto 12px; }
+.pin .plate { fill: var(--base); }
+.pin .up { fill: var(--limb); }
+.pin text { font-size: 10px; font-weight: 700; fill: var(--ink); }
+.pin .up + text { fill: var(--panel); }
+.pin .note { font-size: 13px; }
+.pin .wire { stroke: var(--sub); stroke-width: 3; }
+.pin .stick { stroke: var(--red); stroke-width: 4; }
+.pin .knob { fill: var(--red); }
+.card p + .dots { margin-top: 10px; }
+.setbox .exname + h2 { margin-top: 0; }

@@ -126,3 +126,11 @@ function pose(id, i, withArrow) {
 export const thumb = (id) => (FIGURES[id] ? pose(id, FIGURES[id].bad ? 0 : 1, false) : '');
 export const figure = (id) => (FIGURES[id]
   ? `<div class="figs">${[0, 1].map((i) => `<figure>${pose(id, i, i === 1)}<figcaption>${FIGURES[id].c[i]}</figcaption></figure>`).join('')}</div>` : '');
+
+// マシンの重りとピンの図
+export const pinFigure = () => {
+  const rows = [5, 10, 15, 20, 25, 30].map((n, i) => `<rect class="${i < 3 ? 'plate up' : 'plate'}" x="40" y="${12 + i * 15 + (i < 3 ? 0 : 8)}" width="70" height="12" rx="2"/><text x="52" y="${22 + i * 15 + (i < 3 ? 0 : 8)}">${n}</text>`).join('');
+  return `<svg class="pin" viewBox="0 0 250 112" role="img" aria-label="15kgの穴にピンを差すと、5・10・15の重りが一緒に持ち上がる図">
+    <path class="wire" d="M75 0V12"/>${rows}<path class="stick" d="M88 48H128"/><circle class="knob" cx="133" cy="48" r="6"/>
+    <text class="note" x="146" y="44">ピンを差す</text><text class="note" x="146" y="60">= 15kg</text></svg>`;
+};

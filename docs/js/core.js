@@ -99,6 +99,10 @@ export function advice(prev, kind, step, plan) {
   if (kind !== 'weight') return reached ? `前回より少しだけ、${unit}数を増やしてみましょう。` : `まずは全セット${goal}${unit}をめざしましょう。`;
   const top = Math.max(...prev.map((s) => s.w || 0));
   const enough = prev.filter((s) => (s.w || 0) === top).length >= Math.min(2, want);
+  if (prev.some((s) => s.f === 'hard' && (s.w || 0) === top)) {
+    return reached ? `前回は${fmt(top, 2)}kgがきつめでした。楽にできるまで、同じ重さで続けましょう。`
+      : `前回は${fmt(top, 2)}kgがきつめでした。少し軽くして、全セット${goal}回をめざしましょう。`;
+  }
   if (reached && enough && step > top * 0.2 && !prev.every((s) => s.r >= 15)) {
     return `前回は全セット${goal}回できました。次の重さは差が大きいので、先に全セット15回をめざしましょう。`;
   }
@@ -124,6 +128,14 @@ export function recommend(menus, workouts, partOf, today) {
   });
   list.sort((a, b) => (a.readyOn ?? '').localeCompare(b.readyOn ?? '') || a.last - b.last);
   return list[0] ?? null;
+}
+
+// セットの感想(light 軽い / ok ちょうどいい / hard きつい)から、次のセットの重さを決める
+export const FEELS = { light: '軽かった', ok: 'ちょうどいい', hard: 'きつかった' };
+export function nextWeight(w, feel, step) {
+  if (feel === 'light') return Math.round((w + step) * 100) / 100;
+  if (feel === 'hard' && w > step) return Math.round((w - step) * 100) / 100;
+  return w;
 }
 
 // バックアップを勧めるか: 一度も保存せず3回記録したとき、または保存から30日たち新しい記録があるとき
@@ -221,7 +233,7 @@ export function initialData() {
     }
   }
   exercises.push(...ADDED.map((a) => ({ ...a })));
-  return { app: 'kintore', version: 3, exercises, welcomed: false, menus: [], workouts: [], active: null, step: 2.5, dbStep: 1, rest: 90, sound: true, lastBackup: null, backupLater: null };
+  return { app: 'kintore', version: 3, exercises, welcomed: false, menus: [], workouts: [], active: null, step: 2.5, dbStep: 1, rest: 90, sound: true, mode: 'step', lastBackup: null, backupLater: null };
 }
 
 const str = (v, max = 60) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -246,7 +258,7 @@ export function normalize(raw) {
     exercises.push(...ADDED.filter((a) => !exercises.some((e) => e.id === a.id || e.name === a.name)).map((a) => ({ ...a })));
   }
   const known = new Set(exercises.map((e) => e.id));
-  const set = (s) => ({ w: num(s?.w), r: num(s?.r), ...(s?.done === true ? { done: true } : {}) });
+  const set = (s) => ({ w: num(s?.w), r: num(s?.r), ...(s?.done === true ? { done: true } : {}), ...(Object.hasOwn(FEELS, s?.f) ? { f: s.f } : {}) });
   const entries = (v) => arr(v).filter((e) => known.has(e?.exId)).map((e) => ({
     exId: e.exId, sets: arr(e.sets).map(set), ...(e.plan >= 1 && e.plan <= 99 ? { plan: Math.round(e.plan) } : {}),
   }));
@@ -267,11 +279,14 @@ export function normalize(raw) {
       ...w, entries: w.entries.map((e) => ({ ...e, sets: e.sets.filter((s) => s.r > 0) })).filter((e) => e.sets.length),
     })).filter((w) => w.entries.length).sort(byDate),
     active: raw.active && isYmd(raw.active.date)
-      ? { ...workout(raw.active), editId: str(raw.active.editId) || null, restUntil: Number(raw.active.restUntil) || 0 } : null,
+      ? { ...workout(raw.active), editId: str(raw.active.editId) || null, restUntil: Number(raw.active.restUntil) || 0,
+        step: raw.active.step === true, warm: raw.active.warm === true,
+        last: Array.isArray(raw.active.last) ? raw.active.last.slice(0, 2).map(Number) : null, cur: Math.max(0, Math.round(Number(raw.active.cur)) || 0) } : null,
     step: STEPS.includes(raw.step) ? raw.step : 2.5,
     dbStep: STEPS.includes(raw.dbStep) ? raw.dbStep : 1,
     rest: RESTS.includes(raw.rest) ? raw.rest : 90,
     sound: raw.sound !== false,
+    mode: raw.mode === 'list' ? 'list' : 'step',
     lastBackup: isYmd(raw.lastBackup) ? raw.lastBackup : null,
     backupLater: isYmd(raw.backupLater) ? raw.backupLater : null,
   };

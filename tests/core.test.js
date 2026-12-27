@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import * as c from '../docs/js/core.js';
-import { GUIDE, TEMPLATES, gearOf, isSimilar } from '../docs/js/guide.js';
+import { GUIDE, TEMPLATES, GEAR, SETUP, gearOf, isSimilar } from '../docs/js/guide.js';
 import { FIGURES, figure } from '../docs/js/figures.js';
 
 const w = (id, date, exId, sets, at = 0) => ({ id, date, at, name: '', memo: '', menuId: '', entries: [{ exId, sets: sets.map(([w, r]) => ({ w, r })) }] });
@@ -119,6 +119,21 @@ test('今日の目標: 次の重さとの差が大きい軽い種目は、先に
   assert.match(c.advice(two(0, 10), 'weight', 1, 2), /15回/);
   assert.match(c.advice(two(20, 10), 'weight', 2.5, 2), /22\.5kgに挑戦/);
   assert.match(c.advice(two(2, 8), 'weight', 1, 2), /全セット10回をめざ/);
+});
+
+test('重さの感想で次の重さを変え、きつかった重さからは上げない', () => {
+  assert.deepEqual(['light', 'ok', 'hard'].map((f) => c.nextWeight(20, f, 2.5)), [22.5, 20, 17.5]);
+  assert.equal(c.nextWeight(1, 'hard', 1), 1);
+  const s = (f, r = 10) => [{ w: 40, r, f }, { w: 40, r, f }];
+  assert.match(c.advice(s('ok'), 'weight', 2.5, 2), /42\.5kgに挑戦/);
+  assert.match(c.advice(s('hard'), 'weight', 2.5, 2), /同じ重さで続け/);
+  assert.match(c.advice(s('hard', 7), 'weight', 2.5, 2), /少し軽くして/);
+  // 軽くし直した後のセットではなく、いちばん重い重さがきつかったかで判断する
+  assert.match(c.advice([{ w: 42.5, r: 10, f: 'hard' }, { w: 40, r: 10, f: 'ok' }], 'weight', 2.5, 2), /きつめ/);
+});
+
+test('マシンの種目すべてに、探し方と合わせ方がある', () => {
+  for (const x of c.initialData().exercises) if (gearOf(x.id) === GEAR.machine) assert.ok(SETUP[x.id]?.f && SETUP[x.id].a, x.name);
 });
 
 test('バックアップの声かけ', () => {
