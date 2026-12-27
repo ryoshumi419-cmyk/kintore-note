@@ -5,7 +5,7 @@ import * as c from '../docs/js/core.js';
 import { GUIDE, TEMPLATES, gearOf } from '../docs/js/guide.js';
 import { FIGURES, figure } from '../docs/js/figures.js';
 
-const w = (id, date, exId, sets, at = 0) => ({ id, date, at, name: '', memo: '', entries: [{ exId, sets: sets.map(([w, r]) => ({ w, r })) }] });
+const w = (id, date, exId, sets, at = 0) => ({ id, date, at, name: '', memo: '', menuId: '', entries: [{ exId, sets: sets.map(([w, r]) => ({ w, r })) }] });
 const weight = () => 'weight';
 
 test('日付: 週の始まり・月またぎ・妥当性', () => {
@@ -95,17 +95,55 @@ test('以前の版のデータには新しい種目だけを加え、記録と�
   assert.equal(c.normalize(n).exercises.length, n.exercises.length);
 });
 
-test('今日の目標: 全セット達成なら重く、未達なら同じ重さ', () => {
-  assert.match(c.advice([{ w: 40, r: 10 }, { w: 40, r: 12 }], 'weight', 2.5), /42\.5kg/);
-  assert.match(c.advice([{ w: 40, r: 10 }, { w: 40, r: 8 }], 'weight', 2.5), /同じ重さ/);
-  assert.match(c.advice([{ w: null, r: 15 }], 'time', 2.5), /20秒/);
+test('今日の目標: 予定のセットを全部10回できたときだけ、重くするよう勧める', () => {
+  const sets = (...x) => x.map(([w, r]) => ({ w, r }));
+  const up = /42\.5kgに挑戦/;
+  assert.match(c.advice(sets([40, 10], [40, 12]), 'weight', 2.5, 2), up);
+  assert.match(c.advice(sets([40, 10]), 'weight', 2.5, 1), up);
+  assert.match(c.advice(sets([20, 10], [40, 10], [40, 10]), 'weight', 2.5, 3), up);
+  assert.match(c.advice(sets([40, 10]), 'weight', 2.5, 2), /前回は1セットでした.*2セットを/);
+  assert.match(c.advice(sets([40, 10], [40, 10]), 'weight', 2.5, 3), /3セットを/);
+  assert.match(c.advice(sets([20, 10], [40, 10]), 'weight', 2.5, 2), /2セット以上/);
+  assert.match(c.advice(sets([40, 10], [40, 8]), 'weight', 2.5, 2), /同じ重さ/);
+  // 予定のセット数がない以前の記録では、1セットだけなら勧めない
+  assert.doesNotMatch(c.advice(sets([40, 10]), 'weight', 2.5), up);
+  assert.match(c.advice(sets([null, 15], [null, 20]), 'time', 2.5, 2), /全セット20秒/);
+  assert.match(c.advice(sets([null, 20], [null, 20]), 'time', 2.5, 2), /秒数を増やして/);
 });
 
-test('次のメニューは、いちばん長く行っていないもの', () => {
-  const m = ['A', 'B', 'C'].map((name) => ({ name, items: [{}] })), ws = ['A', 'B', 'C', 'A'].map((name) => ({ name }));
-  assert.equal(c.nextMenu(m, ws).name, 'B');
-  assert.equal(c.nextMenu(m, ws.slice(0, 1)).name, 'B');
-  assert.equal(c.nextMenu([{ name: 'D', items: [] }], ws), null);
+test('おすすめ: 昨日と同じ部位を避け、名前を変えても記録とのつながりを保つ', () => {
+  const part = { ch: '胸', ba: '背中', le: '脚', ar: '腕', ab: '腹' };
+  const m = (id, ...xs) => ({ id, name: id + 'の日', items: xs.map((exId) => ({ exId })) });
+  const did = (date, menu) => ({ date, menuId: menu.id, name: menu.name, entries: menu.items });
+  const [A, B, C] = [m('a', 'ch', 'ar'), m('b', 'ba', 'ar'), m('c', 'le')], all = [A, B, C];
+  const rec = (menus, ws, today) => { const r = c.recommend(menus, ws, (id) => part[id], today); return r && [r.menu.id, r.readyOn]; };
+  assert.deepEqual(rec(all, [], '2026-12-10'), ['a', null]);
+  // 腕は重なっていても、胸の翌日に背中を勧めてよい
+  assert.deepEqual(rec(all, [did('2026-12-09', A)], '2026-12-10'), ['b', null]);
+  // いちばん長く行っていないのは脚だが、昨日ほかのメニューで脚を使った
+  const legs = { date: '2026-12-09', menuId: '', name: '', entries: [{ exId: 'le' }] };
+  const ws = [did('2026-12-01', C), did('2026-12-03', A), did('2026-12-05', B), legs];
+  assert.deepEqual(rec(all, ws, '2026-12-10'), ['a', null]);
+  assert.deepEqual(rec(all, ws, '2026-12-11'), ['c', null]);
+  // 全身メニューだけなら、中1日あける
+  const F = m('f', 'ch', 'le', 'ab');
+  assert.deepEqual(rec([F], [did('2026-12-10', F)], '2026-12-10'), ['f', '2026-12-12']);
+  assert.deepEqual(rec([F], [did('2026-12-10', F)], '2026-12-11'), ['f', '2026-12-12']);
+  assert.deepEqual(rec([F], [did('2026-12-10', F)], '2026-12-12'), ['f', null]);
+  const renamed = { ...A, name: '新しい名前' };
+  assert.deepEqual(rec([renamed, B], [did('2026-12-01', B), did('2026-12-05', A)], '2026-12-10'), ['b', null]);
+  assert.equal(rec([{ id: 'x', name: '空', items: [] }], [], '2026-12-10'), null);
+});
+
+test('以前の版の記録を、名前が同じメニューと結びつける', () => {
+  const d = c.initialData();
+  d.menus = [{ id: 'm1', name: '胸の日', items: [{ exId: 'x0', sets: 3 }] }];
+  d.workouts = [{ ...w('a', '2026-12-01', 'x0', [[60, 10]]), name: '胸の日' }];
+  delete d.workouts[0].menuId;
+  assert.equal(c.normalize({ ...d, version: 2 }).workouts[0].menuId, 'm1');
+  assert.equal(c.normalize({ ...d, version: 3 }).workouts[0].menuId, '');
+  const n = c.normalize({ ...d, version: 2, rest: 7, sound: 'x' });
+  assert.deepEqual([n.rest, n.sound], [90, true]);
 });
 
 test('やり方のメモがない以前の保存データも読める', () => {

@@ -19,7 +19,8 @@
 <nav id="tabs" aria-label="メイン"></nav>
 <dialog id="picker" aria-label="種目を選ぶ"></dialog>
 <dialog id="guide" aria-label="種目のやり方"></dialog>
-<div id="toast" role="status" aria-live="polite"></div>
+<div id="rest" role="group" aria-label="休憩タイマー" hidden><span><small>休憩</small><b id="restTime" role="timer"></b></span><button data-act="rest" data-d="-15" aria-label="15秒短くする">−15秒</button><button data-act="rest" data-d="15" aria-label="15秒長くする">+15秒</button><button data-act="restEnd">終わる</button></div>
+<div id="toast" popover="manual" role="status" aria-live="polite"></div>
 <input id="importFile" type="file" accept=".json,application/json" hidden>
 <script type="module" src="js/app.js"></script>
 </body>

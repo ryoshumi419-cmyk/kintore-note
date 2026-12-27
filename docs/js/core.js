@@ -4,6 +4,7 @@ export const PARTS = ['胸', '背中', '脚', '肩', '腕', '腹', 'その他'];
 export const PART_SHORT = { 胸: '胸', 背中: '背', 脚: '脚', 肩: '肩', 腕: '腕', 腹: '腹', その他: '他' };
 export const KINDS = { weight: '重量 × 回数', body: '回数のみ(自重)', time: '時間(秒)' };
 export const STEPS = [1, 1.25, 2, 2.5, 5];
+export const RESTS = [0, 60, 90, 120, 180];
 
 let seq = 0;
 export const newId = () =>
@@ -69,7 +70,7 @@ export function previousEntry(workouts, exId, date, excludeId) {
   for (const w of workouts) {
     if (w.id === excludeId || w.date > date) continue;
     const e = w.entries.find((x) => x.exId === exId);
-    if (e && (!hit || byDate(hit.workout, w) < 0)) hit = { workout: w, sets: e.sets };
+    if (e && (!hit || byDate(hit.workout, w) < 0)) hit = { workout: w, sets: e.sets, plan: e.plan };
   }
   return hit;
 }
@@ -88,22 +89,37 @@ export function bestScore(workouts, exId, kind, date, excludeId) {
 // 種目を初めて行うときに入れておく回数・秒数
 export const goalOf = (kind) => (kind === 'time' ? 20 : 10);
 
-// 前回の結果から、今日の目標を一言で返す
-export function advice(prev, kind, step) {
-  const goal = goalOf(kind), ok = prev.every((s) => s.r >= goal);
-  if (kind === 'weight') {
-    const top = Math.max(...prev.map((s) => s.w || 0));
-    return ok ? `前回は全セット${goal}回できました。今日は${fmt(top + step, 2)}kgに挑戦してみましょう。`
-      : `前回と同じ重さで、全セット${goal}回をめざしましょう。`;
-  }
-  const unit = kind === 'time' ? '秒' : '回';
-  return ok ? `前回より少しだけ、${unit}数を増やしてみましょう。` : `まずは全セット${goal}${unit}をめざしましょう。`;
+// 前回の結果から、今日の目標を一言で返す。plan は前回予定していたセット数。
+// 重くするよう勧めるのは、予定のセットを終え、いちばん重い重さで2セット以上できたときだけ。
+export function advice(prev, kind, step, plan) {
+  const goal = goalOf(kind), unit = kind === 'time' ? '秒' : '回', want = plan ?? 2;
+  if (prev.length < want) return `前回は${prev.length}セットでした。${kind === 'weight' ? '同じ重さで' : '今日は'}${want}セットをめざしましょう。`;
+  const reached = prev.every((s) => s.r >= goal);
+  if (kind !== 'weight') return reached ? `前回より少しだけ、${unit}数を増やしてみましょう。` : `まずは全セット${goal}${unit}をめざしましょう。`;
+  const top = Math.max(...prev.map((s) => s.w || 0));
+  const enough = prev.filter((s) => (s.w || 0) === top).length >= Math.min(2, want);
+  if (reached && enough) return `前回は全セット${goal}回できました。今日は${fmt(top + step, 2)}kgに挑戦してみましょう。`;
+  return reached ? `${fmt(top, 2)}kgで2セット以上できるようになったら、次の重さに進みましょう。`
+    : `前回と同じ重さで、全セット${goal}回をめざしましょう。`;
 }
 
-// 次に行うメニュー: いちばん長く行っていないもの。まだ行っていないものを優先する
-export function nextMenu(menus, workouts) {
-  const last = (m) => workouts.findLastIndex((w) => w.name === m.name);
-  return menus.filter((m) => m.items.length).reduce((a, m) => (!a || last(m) < last(a) ? m : a), null);
+// 次に行うメニュー。使う部位が今日か昨日のトレーニングと重なるものは後に回し、
+// 残りの中でいちばん長く行っていないものを選ぶ。readyOn は休ませたほうがよい場合の再開日。
+// 腕と腹は他の種目でも補助的に使うため、ほかの部位があれば重なりに数えない。
+const MINOR = ['腕', '腹'];
+export function recommend(menus, workouts, partOf, today) {
+  const list = menus.filter((m) => m.items.length).map((menu) => {
+    const all = menu.items.map((i) => partOf(i.exId)), major = all.filter((p) => !MINOR.includes(p));
+    const parts = major.length ? major : all;
+    const hit = workouts.findLast((w) => w.entries.some((e) => parts.includes(partOf(e.exId))));
+    const ready = hit ? addDays(hit.date, 2) : '';
+    return {
+      menu, readyOn: ready > today ? ready : null,
+      last: workouts.findLastIndex((w) => (w.menuId ? w.menuId === menu.id : w.name !== '' && w.name === menu.name)),
+    };
+  });
+  list.sort((a, b) => (a.readyOn ?? '').localeCompare(b.readyOn ?? '') || a.last - b.last);
+  return list[0] ?? null;
 }
 
 export const METRICS = {
@@ -194,7 +210,7 @@ export function initialData() {
     }
   }
   exercises.push(...ADDED.map((a) => ({ ...a })));
-  return { app: 'kintore', version: 2, exercises, welcomed: false, menus: [], workouts: [], active: null, step: 2.5, lastBackup: null };
+  return { app: 'kintore', version: 3, exercises, welcomed: false, menus: [], workouts: [], active: null, step: 2.5, rest: 90, sound: true, lastBackup: null };
 }
 
 const str = (v, max = 60) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -219,13 +235,17 @@ export function normalize(raw) {
   }
   const known = new Set(exercises.map((e) => e.id));
   const set = (s) => ({ w: num(s?.w), r: num(s?.r), ...(s?.done === true ? { done: true } : {}) });
-  const entries = (v) => arr(v).filter((e) => known.has(e?.exId)).map((e) => ({ exId: e.exId, sets: arr(e.sets).map(set) }));
+  const entries = (v) => arr(v).filter((e) => known.has(e?.exId)).map((e) => ({
+    exId: e.exId, sets: arr(e.sets).map(set), ...(e.plan >= 1 && e.plan <= 99 ? { plan: Math.round(e.plan) } : {}),
+  }));
   const workout = (w) => ({
     id: str(w.id) || newId(), date: w.date, at: Number(w.at) || 0,
     name: str(w.name), memo: str(w.memo, 1000), entries: entries(w.entries),
+    // 版3より前の記録は、名前が同じメニューと結びつける
+    menuId: str(w.menuId) || (!(raw.version >= 3) && str(w.name) && str(arr(raw.menus).find((m) => m?.name === w.name)?.id)) || '',
   });
   return {
-    app: 'kintore', version: 2, exercises, welcomed: raw.welcomed === true,
+    app: 'kintore', version: 3, exercises, welcomed: raw.welcomed === true,
     menus: arr(raw.menus).filter((m) => m && str(m.id)).map((m) => ({
       id: str(m.id), name: str(m.name),
       items: arr(m.items).filter((i) => known.has(i?.exId))
@@ -235,8 +255,10 @@ export function normalize(raw) {
       ...w, entries: w.entries.map((e) => ({ ...e, sets: e.sets.filter((s) => s.r > 0) })).filter((e) => e.sets.length),
     })).filter((w) => w.entries.length).sort(byDate),
     active: raw.active && isYmd(raw.active.date)
-      ? { ...workout(raw.active), editId: str(raw.active.editId) || null } : null,
+      ? { ...workout(raw.active), editId: str(raw.active.editId) || null, restUntil: Number(raw.active.restUntil) || 0 } : null,
     step: STEPS.includes(raw.step) ? raw.step : 2.5,
+    rest: RESTS.includes(raw.rest) ? raw.rest : 90,
+    sound: raw.sound !== false,
     lastBackup: isYmd(raw.lastBackup) ? raw.lastBackup : null,
   };
 }
